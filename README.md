@@ -1,6 +1,6 @@
 # Xiaodao MindMap
 
-[中文](./README.ZH.md) | **English** | [Demo](https://mindmap.xdz.me)
+[中文](./README.ZH.md) | **English** | [Demo](https://editor.xiaodaozhi.com)
 
 [![Downloads](https://img.shields.io/npm/d18m/xiaodao-mindmap)](https://www.npmjs.com/package/xiaodao-mindmap)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
