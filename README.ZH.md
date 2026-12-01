@@ -75,7 +75,7 @@ cd xiaodao-mindmap
 # 安装依赖
 npm install
 
-# 启动开发服务器（带主题 / 语言切换的演示应用）
+# 启动开发服务器（演示页可切换编辑模式、主题和语言）
 npm run dev
 ```
 
@@ -87,7 +87,7 @@ npm run dev
 
 ```vue
 <template>
-  <MindMap v-model="mindMapData" theme="light" locale="zh-CN" />
+  <MindMap v-model="mindMapData" :editable="editable" theme="light" locale="zh-CN" />
 </template>
 
 <script setup lang="ts">
@@ -95,6 +95,7 @@ import { ref } from 'vue'
 import MindMap from 'xiaodao-mindmap'
 import type { MindMapNode } from 'xiaodao-mindmap'
 
+const editable = ref(true)
 const mindMapData = ref<MindMapNode>({
   id: 'root',
   text: '中心主题',
@@ -131,10 +132,13 @@ import type { MindMapNode } from './components/mindmap/types'
 | 属性 | 类型 | 默认值 | 说明 |
 |------|------|---------|-------------|
 | `modelValue` | `MindMapNode` | *必填* | 思维导图数据树的根节点（通过 `v-model` 绑定）。 |
+| `editable` | `boolean` | `true` | 设为 `false` 进入浏览模式，支持运行时切换。 |
 | `theme` | `'light' \| 'dark'` | `'light'` | 颜色主题。会切换包装元素上的 `mindmap-theme-*` 类。 |
 | `locale` | `string` | `'zh-CN'` | UI 语言键。内置 `'zh-CN'` 与 `'en-US'`。未知键回退到 `'en-US'`。 |
 | `width` | `string \| number` | *(100%)* | 包装宽度。传入 `number` 视为像素；传入 `string` 原样使用（如 `'50vw'`、`'600px'`）。 |
 | `height` | `string \| number` | *(100%)* | 包装高度。规则同 `width`。 |
+
+浏览时可以平移、缩放、重置视图，也可以临时展开或折叠分支。切回编辑模式后，分支按文档保存的状态显示，之前的编辑仍可撤销或重做。
 
 ---
 
@@ -245,15 +249,17 @@ xiaodao-mindmap/
 将任意节点拖到另一个节点上即可重新挂接（`MindMap.vue` + 组合式函数）：
 
 - 指针需移动超过 **4px** 拖拽才开始，因此单纯的轻点只会选中节点。
-- 拖拽开始时，`pushState()` 拍下移动前快照（整次移动算一步撤销），节点被**移除**以便兄弟节点实时重排，并有幽灵跟随光标。
+- 拖拽时，预览会暂时隐藏被拖动的子树，兄弟节点随即重排，拖动的节点随光标移动。
 - **放置指示**（虚线占位框）精确显示节点将落下的位置。目标是被拖节点自身或其后代时会被拒绝。
-- 取消或无操作时，节点被还原原位，并丢弃该快照（`popUndo()`），因此不会产生多余的历史项。
+- 放置成功后才更新导图，整次移动可一步撤销。取消拖拽或切换到浏览模式时，预览随即结束。
 
 完整机制见 **[DOC.ZH.md](./DOC.ZH.md)**。
 
 ---
 
 ## 键盘快捷键
+
+以下快捷键在编辑模式下生效。
 
 ### 导航
 
@@ -296,8 +302,8 @@ xiaodao-mindmap/
 
 | 按钮 | 可用性 | 说明 |
 |------|--------|------|
-| 撤销 | 始终（无可撤销时禁用） | 撤销上一步操作 |
-| 重做 | 始终（无可重做时禁用） | 重做被撤销的操作 |
+| 撤销 | 编辑模式，有可撤销的操作时 | 撤销上一步操作 |
+| 重做 | 编辑模式，有可重做的操作时 | 重做被撤销的操作 |
 | 放大 | 达到最大缩放时禁用 | 放大，以画布中心为锚点 |
 | 缩小 | 达到最小缩放时禁用 | 缩小，以画布中心为锚点 |
 | 重置视图 | 始终 | 将缩放重置为 100% 并重新居中根节点 |

@@ -3,6 +3,10 @@
     <header class="app-header">
       <h1>Xiaodao MindMap</h1>
       <div class="app-controls">
+        <select v-model="editable" :aria-label="currentLocale === 'zh-CN' ? '导图模式' : 'Mind map mode'">
+          <option :value="false">{{ currentLocale === 'zh-CN' ? '浏览模式' : 'Browse mode' }}</option>
+          <option :value="true">{{ currentLocale === 'zh-CN' ? '编辑模式' : 'Edit mode' }}</option>
+        </select>
         <label>
           <input type="checkbox" :checked="currentTheme === 'dark'" @change="toggleTheme" />
           Dark Mode
@@ -16,6 +20,7 @@
     <main class="app-main">
       <MindMap
         v-model="mindMapData"
+        :editable="editable"
         :theme="currentTheme"
         :locale="currentLocale"
       />
@@ -34,6 +39,7 @@ import type { MindMapNode } from './components/mindmap/types'
 document.title = '小刀思维导图 | Xiaodao Mindmap'
 
 const currentTheme = ref<'light' | 'dark'>('light')
+const editable = ref(true)
 const currentLocale = ref<string>('zh-CN')
 
 const mindMapData = ref<MindMapNode>({
@@ -89,6 +95,8 @@ function toggleLocale() {
 
 .app-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   align-items: center;
   justify-content: space-between;
   padding: 8px 16px;

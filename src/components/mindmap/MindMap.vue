@@ -1,11 +1,13 @@
 <template>
   <div
     ref="wrapperRef"
-    :class="['mindmap-wrapper', `mindmap-theme-${theme}`]"
+    :class="['mindmap-wrapper', `mindmap-theme-${theme}`, { 'mindmap-readonly': !editable }]"
+    tabindex="-1"
     :style="wrapperStyle"
   >
     <div class="canvas-toolbar">
       <button
+        v-if="editable"
         class="canvas-tb-btn"
         :disabled="!canUndo"
         :title="t('toolbar.undo')"
@@ -23,6 +25,7 @@
         ><path d="M3 10h10a5 5 0 0 1 0 10H9" /><polyline points="7 6 3 10 7 14" /></svg>
       </button>
       <button
+        v-if="editable"
         class="canvas-tb-btn"
         :disabled="!canRedo"
         :title="t('toolbar.redo')"
@@ -123,7 +126,7 @@
         ><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></svg>
       </button>
       <button
-        v-if="selectedNodeId"
+        v-if="editable && selectedNodeId"
         class="canvas-tb-btn"
         :title="t('toolbar.addChild')"
         @click="addChild"
@@ -150,7 +153,7 @@
         /></svg>
       </button>
       <button
-        v-if="selectedNodeId"
+        v-if="editable && selectedNodeId"
         class="canvas-tb-btn"
         :title="t('toolbar.edit')"
         @click="editSelectedNode"
@@ -167,7 +170,7 @@
         ><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
       </button>
       <button
-        v-if="selectedNodeId && selectedNodeId !== innerRoot.id"
+        v-if="editable && selectedNodeId && selectedNodeId !== innerRoot.id"
         class="canvas-tb-btn"
         :title="t('toolbar.delete')"
         @click="deleteNode"
@@ -188,6 +191,7 @@
     <div
       ref="containerRef"
       class="canvas-container"
+      @pointerdown.capture="focusCanvas"
       @mousedown="onCanvasMouseDown"
       @wheel.prevent="onCanvasWheel"
       @touchstart.prevent="onCanvasTouchStart"
@@ -222,7 +226,7 @@
           @touchmove.stop.prevent="onNodeTouchMove"
           @touchend.stop.prevent="onNodeTouchEnd"
           @touchcancel.stop.prevent="onNodeTouchCancel"
-          @dblclick.stop="startEdit(ln)"
+          @dblclick.stop="editable && startEdit(ln)"
         >
           <!-- Node background -->
           <rect
@@ -240,7 +244,7 @@
 
           <!-- Text or editing input -->
           <foreignObject
-            v-if="editingNodeId === ln.id"
+            v-if="editable && editingNodeId === ln.id"
             :x="ln.x"
             :y="ln.y"
             :width="ln.width"
@@ -252,8 +256,8 @@
               xmlns="http://www.w3.org/1999/xhtml"
               :class="['mm-edit-input', nodeClass(ln)]"
               @blur="finishEdit"
-              @keydown.enter="finishEdit"
-              @keydown.escape="cancelEdit"
+              @keydown.enter.stop.prevent="finishEdit(); wrapperRef?.focus()"
+              @keydown.escape.stop="cancelEdit(); wrapperRef?.focus()"
               @mousedown.stop
               @touchstart.stop
               @touchmove.stop
@@ -390,7 +394,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, type Ref } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import type { MindMapNode, LayoutNode } from './types';
 import { useI18n } from './composables/useI18n';
 import { useUndoRedo } from './composables/useUndoRedo';
@@ -401,11 +405,13 @@ import { deepClone, generateId } from './composables/utils';
 
 const props = withDefaults(defineProps<{
   modelValue: MindMapNode;
+  editable?: boolean;
   theme?: 'light' | 'dark';
   locale?: string;
   width?: string | number;
   height?: string | number;
 }>(), {
+  editable: true,
   theme: 'light',
   locale: 'zh-CN',
 });
@@ -434,20 +440,19 @@ const { t } = useI18n(localeRef);
 
 // --- Internal reactive data ---
 const innerRoot = ref<MindMapNode>(deepClone(props.modelValue));
+const browseRoot = ref<MindMapNode | null>(null);
 
 watch(() => props.modelValue, (val) => {
   innerRoot.value = deepClone(val);
+  browseRoot.value = null;
 }, { deep: true });
 
 function emitUpdate() {
   emit('update:modelValue', deepClone(innerRoot.value));
 }
 
-// --- Layout ---
-const layout = useLayout(innerRoot as Ref<MindMapNode>);
-
 // --- Undo/Redo ---
-const { canUndo, canRedo, pushState, popUndo, undo, redo } = useUndoRedo(
+const { canUndo, canRedo, pushState, undo, redo } = useUndoRedo(
   () => innerRoot.value,
   (node) => {
     innerRoot.value = node;
@@ -479,9 +484,6 @@ const svgRef = ref<SVGSVGElement>();
 // --- Drag & Drop ---
 const isDragging = ref(false);
 const dragNodeId = ref<string | null>(null);
-const dragNodeBackup = ref<MindMapNode | null>(null);
-const dragNodeParentId = ref<string | null>(null);
-const dragNodeIndex = ref(-1);
 const dropTargetId = ref<string | null>(null);
 const dragStartPos = ref({ x: 0, y: 0 });
 const dragMouseSvgPos = ref({ x: 0, y: 0 });
@@ -490,6 +492,24 @@ const isSameParentReorder = ref(false);
 const draggedNodeText = ref('');
 const dropTargetEdgeX = ref(0);
 const dropTargetCenterY = ref(0);
+
+// During a drag, reflow the preview without publishing a partial tree.
+const layout = useLayout(computed(() => {
+  if (!isDragging.value || !dragNodeId.value) return browseRoot.value ?? innerRoot.value;
+  const preview = deepClone(innerRoot.value);
+  removeNodeById(preview, dragNodeId.value);
+  return preview;
+}));
+
+watch(() => props.editable, (editable) => {
+  browseRoot.value = null;
+  if (!editable) {
+    cancelEdit();
+    selectedNodeId.value = null;
+    resetDragState();
+    cleanupNodeTouch();
+  }
+});
 
 // --- ViewBox / Panning / Zoom ---
 const zoomLevels = [10, 25, 33, 50, 75, 100, 150, 200, 300, 500, 700, 1000];
@@ -615,17 +635,6 @@ function isInChildrenArea(clientX: number, clientY: number, ln: LayoutNode): boo
   return svgX >= ln.x + ln.width && svgX <= right && svgY >= top && svgY <= bottom;
 }
 
-// --- Helper: restore dragged node to original position ---
-function restoreDraggedNode() {
-  if (!dragNodeBackup.value || !dragNodeParentId.value) return;
-  const parent = findNodeById(innerRoot.value, dragNodeParentId.value);
-  if (parent) {
-    const idx = Math.min(dragNodeIndex.value, parent.children.length);
-    parent.children.splice(idx, 0, dragNodeBackup.value);
-    emitUpdate();
-  }
-}
-
 // --- Helper: find parent of node ---
 function findParentById(root: MindMapNode, id: string): MindMapNode | null {
   for (const c of root.children) {
@@ -700,14 +709,7 @@ function startEdit(ln: LayoutNode) {
   const node = findNodeById(innerRoot.value, ln.id);
   editText.value = node?.text === t('node.defaultText') ? '' : (node?.text ?? '');
   isNewNodeEdit.value = false;
-  nextTick(() => {
-    const inputs = document.querySelectorAll('.mm-edit-input');
-    const last = inputs[inputs.length - 1] as HTMLInputElement;
-    if (last) {
-      last.focus();
-      last.select();
-    }
-  });
+  nextTick(focusEditInput);
 }
 
 function editSelectedNode() {
@@ -719,23 +721,23 @@ function editSelectedNode() {
 }
 
 function startEditById(id: string) {
+  if (!props.editable) return;
   const node = findNodeById(innerRoot.value, id);
   if (!node) return;
   editingNodeId.value = id;
   editText.value = node.text === t('node.defaultText') ? '' : node.text;
   isNewNodeEdit.value = true;
-  nextTick(() => {
-    const inputs = document.querySelectorAll('.mm-edit-input');
-    const last = inputs[inputs.length - 1] as HTMLInputElement;
-    if (last) {
-      last.focus();
-      last.select();
-    }
-  });
+  nextTick(focusEditInput);
+}
+
+function focusEditInput() {
+  const input = editInputRef.value?.[0];
+  input?.focus();
+  input?.select();
 }
 
 function finishEdit() {
-  if (!editingNodeId.value) return;
+  if (!props.editable || !editingNodeId.value) return;
   const node = findNodeById(innerRoot.value, editingNodeId.value);
   if (node) {
     // Don't pushState for newly created nodes - the creation already did it.
@@ -755,6 +757,10 @@ function cancelEdit() {
 
 function isEditInputTarget(target: EventTarget | null): boolean {
   return target instanceof Element && !!target.closest('.mm-edit-input');
+}
+
+function focusCanvas(e: PointerEvent) {
+  if (!isEditInputTarget(e.target)) wrapperRef.value?.focus({ preventScroll: true });
 }
 
 function finishEditFromOutside(target: EventTarget | null) {
@@ -846,7 +852,7 @@ function selectFirstChild() {
 }
 
 // --- Keyboard ---
-useKeyboard({
+useKeyboard(wrapperRef, () => props.editable, {
   onUndo: handleUndo,
   onRedo: handleRedo,
   onCut: handleCut,
@@ -875,6 +881,12 @@ function hasRealChildren(id: string): boolean {
 }
 
 function toggleCollapse(ln: LayoutNode) {
+  if (!props.editable) {
+    browseRoot.value ??= deepClone(innerRoot.value);
+    const node = findNodeById(browseRoot.value, ln.id);
+    if (node) node.collapsed = !node.collapsed;
+    return;
+  }
   const node = findNodeById(innerRoot.value, ln.id);
   if (!node) return;
   pushState();
@@ -967,6 +979,7 @@ function clientToSvg(clientX: number, clientY: number): { x: number; y: number }
 }
 
 function startNodeDrag(ln: LayoutNode, clientX: number, clientY: number): boolean {
+  if (!props.editable) return false;
   // Don't allow dragging the root node
   if (ln.id === innerRoot.value.id) {
     selectedNodeId.value = ln.id;
@@ -986,9 +999,6 @@ function startNodeDrag(ln: LayoutNode, clientX: number, clientY: number): boolea
 function resetDragState() {
   isDragging.value = false;
   dragNodeId.value = null;
-  dragNodeBackup.value = null;
-  dragNodeParentId.value = null;
-  dragNodeIndex.value = -1;
   dropTargetId.value = null;
   dropInsertY.value = -1;
   isSameParentReorder.value = false;
@@ -1000,22 +1010,8 @@ function updateNodeDrag(clientX: number, clientY: number): boolean {
   const dx = clientX - dragStartPos.value.x;
   const dy = clientY - dragStartPos.value.y;
   if (!isDragging.value && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
-    // Exceeded drag threshold - temporarily remove node from data
+    // The layout preview hides the subtree until drop.
     isDragging.value = true;
-    const node = findNodeById(innerRoot.value, dragNodeId.value);
-    if (node) {
-      // Capture state before any mutation so the whole move is a single undo step
-      pushState();
-      dragNodeBackup.value = deepClone(node);
-      const parent = findParentById(innerRoot.value, dragNodeId.value);
-      if (parent) {
-        dragNodeParentId.value = parent.id;
-        dragNodeIndex.value = parent.children.findIndex((c) => c.id === dragNodeId.value);
-      }
-      removeNodeById(innerRoot.value, dragNodeId.value);
-      // Trigger layout recalculation (node disappears, siblings reflow)
-      emitUpdate();
-    }
   }
 
   if (isDragging.value) {
@@ -1098,38 +1094,20 @@ function updateNodeDrag(clientX: number, clientY: number): boolean {
 }
 
 function finishNodeDrag(selectOnTap: boolean): boolean {
-  if (isDragging.value && dragNodeId.value && dragNodeBackup.value !== null) {
-    if (dropTargetId.value) {
-      // Successful drop: use the backup node, add to target at cursor position
-      const targetId = dropTargetId.value;
-      const node = dragNodeBackup.value;
-      if (targetId !== node.id && !isDescendantOf(innerRoot.value, targetId, node.id)) {
-        const target = findNodeById(innerRoot.value, targetId);
-        if (target) {
-          // Determine insertion index among target's children
-          const curY = dragMouseSvgPos.value.y;
-          let insertIdx = target.children.length;
-          const childLayouts = layout.value.nodes.filter(
-            (ln) => target.children.some((c) => c.id === ln.id),
-          );
-          for (let i = 0; i < childLayouts.length; i++) {
-            const child = childLayouts[i]!;
-            const childMidY = child.y + child.height / 2;
-            if (curY < childMidY) {
-              insertIdx = i;
-              break;
-            }
-          }
-          target.children.splice(insertIdx, 0, node);
-          target.collapsed = false;
-        }
-        selectedNodeId.value = node.id;
-        emitUpdate();
-      }
-    } else {
-      // No valid drop target - restore node to original position and discard undo entry
-      restoreDraggedNode();
-      popUndo();
+  if (isDragging.value && dragNodeId.value) {
+    const node = findNodeById(innerRoot.value, dragNodeId.value);
+    const target = dropTargetId.value && findNodeById(innerRoot.value, dropTargetId.value);
+    if (props.editable && node && target && node !== innerRoot.value && !findNodeById(node, target.id)) {
+      const nextChild = layout.value.nodes.find((ln) =>
+        target.children.some((c) => c.id === ln.id) && dragMouseSvgPos.value.y < ln.y + ln.height / 2,
+      );
+      pushState();
+      removeNodeById(innerRoot.value, node.id);
+      const index = nextChild ? target.children.findIndex((c) => c.id === nextChild.id) : target.children.length;
+      target.children.splice(index, 0, node);
+      target.collapsed = false;
+      selectedNodeId.value = node.id;
+      emitUpdate();
     }
     resetDragState();
     return true;
@@ -1145,14 +1123,6 @@ function finishNodeDrag(selectOnTap: boolean): boolean {
   }
 
   return false;
-}
-
-function cancelNodeDrag() {
-  if (isDragging.value && dragNodeBackup.value !== null) {
-    restoreDraggedNode();
-    popUndo();
-  }
-  resetDragState();
 }
 
 function onNodeMouseDown(e: MouseEvent, ln: LayoutNode) {
@@ -1250,7 +1220,7 @@ function onNodeTouchEnd() {
 }
 
 function onNodeTouchCancel() {
-  cancelNodeDrag();
+  resetDragState();
   cleanupNodeTouch();
 }
 
@@ -1493,6 +1463,15 @@ onBeforeUnmount(() => {
 /* ---- Node hover ---- */
 .mm-node-group {
   cursor: pointer;
+}
+
+/* In browse mode, gestures over nodes pan and zoom the canvas. */
+.mindmap-readonly .mm-node-group {
+  pointer-events: none;
+}
+
+.mindmap-readonly .mm-collapse-btn {
+  pointer-events: auto;
 }
 
 .mm-node-rect:hover {

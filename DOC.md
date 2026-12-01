@@ -216,6 +216,8 @@ Clamping keeps `w`/`h` within sane bounds (min/max scale) and prevents panning t
 
 ## 7. Interaction Model
 
+The reactive `editable` prop defaults to `true`. Switching to browse mode clears the node selection and cancels any active inline draft or drag preview. The canvas still supports pan, zoom, reset, and local branch folding. The editing interactions below resume when `editable` becomes `true`.
+
 ### 7.1 Mouse
 
 | Operation | Behavior |
@@ -260,7 +262,7 @@ Clamping keeps `w`/`h` within sane bounds (min/max scale) and prevents panning t
 
 ### 7.5 Toolbar
 
-The floating toolbar shows 8 buttons, with the last three conditionally enabled based on selection:
+Browse mode shows Zoom In, Zoom Out, and Reset View. Edit mode adds history and node actions according to the selection.
 
 1. Undo (`useUndoRedo`)
 2. Redo

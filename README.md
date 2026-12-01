@@ -75,7 +75,7 @@ cd xiaodao-mindmap
 # Install dependencies
 npm install
 
-# Start dev server (demo app with theme / language toggles)
+# Start dev server (demo app with edit mode, theme and language controls)
 npm run dev
 ```
 
@@ -87,7 +87,7 @@ Navigate to `http://localhost:5173` to see the demo application.
 
 ```vue
 <template>
-  <MindMap v-model="mindMapData" theme="light" locale="zh-CN" />
+  <MindMap v-model="mindMapData" :editable="editable" theme="light" locale="zh-CN" />
 </template>
 
 <script setup lang="ts">
@@ -95,6 +95,7 @@ import { ref } from 'vue'
 import MindMap from 'xiaodao-mindmap'
 import type { MindMapNode } from 'xiaodao-mindmap'
 
+const editable = ref(true)
 const mindMapData = ref<MindMapNode>({
   id: 'root',
   text: 'Central Topic',
@@ -131,10 +132,13 @@ import type { MindMapNode } from './components/mindmap/types'
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `modelValue` | `MindMapNode` | *required* | Root node of the mind map data tree (bound with `v-model`). |
+| `editable` | `boolean` | `true` | Set to `false` for browse mode. The mode can change at runtime. |
 | `theme` | `'light' \| 'dark'` | `'light'` | Color theme. Switches the `mindmap-theme-*` class on the wrapper. |
 | `locale` | `string` | `'zh-CN'` | UI language key. Built-in: `'zh-CN'` and `'en-US'`. Unknown keys fall back to `'en-US'`. |
 | `width` | `string \| number` | *(100%)* | Wrapper width. A `number` is treated as pixels; a `string` is used as-is (e.g. `'50vw'`, `'600px'`). |
 | `height` | `string \| number` | *(100%)* | Wrapper height. Same rules as `width`. |
+
+In browse mode, readers can pan, zoom, reset the view, and expand or collapse branches. Branch visibility is local to the view. Returning to edit mode restores the document's saved branch visibility and editing history.
 
 ---
 
@@ -245,15 +249,17 @@ Key constants: `NODE_WIDTH = 120`, `NODE_HEIGHT = 36`, `H_GAP = 80`, `V_GAP = 20
 Drag any node onto another to reparent it (`MindMap.vue` + composables):
 
 - A **4px threshold** must be crossed before a drag begins, so a simple tap just selects the node.
-- On drag start, `pushState()` snapshots the pre-move tree (one undo step for the whole move), the node is **removed** so siblings reflow live, and a ghost follows the cursor.
+- During a drag, the preview hides the subtree so siblings reflow and a ghost follows the cursor.
 - The **drop indicator** (dashed placeholder) shows precisely where the node will land. A target that is the dragged node itself or its descendant is rejected.
-- On cancel or no-op, the node is restored and the snapshot is discarded (`popUndo()`), so no spurious history entry is created.
+- A successful drop updates the tree in one undo step. Cancelling the drag or switching to browse mode discards the preview.
 
 See **[DOC.md](./DOC.md)** for the full mechanics.
 
 ---
 
 ## Keyboard Shortcuts
+
+These shortcuts apply in edit mode.
 
 ### Navigation
 
@@ -296,8 +302,8 @@ A vertical toolbar is anchored at the top-right corner of the canvas:
 
 | Button | Availability | Description |
 |--------|--------------|-------------|
-| Undo | always (disabled when nothing to undo) | Reverts the last action |
-| Redo | always (disabled when nothing to redo) | Re-applies the last undone action |
+| Undo | edit mode, with undo history | Reverts the last action |
+| Redo | edit mode, with redo history | Re-applies the last undone action |
 | Zoom In | disabled at max zoom | Increases zoom, centered on the canvas |
 | Zoom Out | disabled at min zoom | Decreases zoom, centered on the canvas |
 | Reset View | always | Resets zoom to 100% and re-centers the root |

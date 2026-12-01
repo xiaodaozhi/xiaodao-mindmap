@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted } from 'vue';
+import { onMounted, onUnmounted, type Ref } from 'vue';
 
 interface ShortcutHandlers {
   onUndo?: () => void;
@@ -16,13 +16,25 @@ interface ShortcutHandlers {
   onArrowRight?: () => void;
 }
 
-export function useKeyboard(handlers: ShortcutHandlers) {
+export function useKeyboard(
+  wrapper: Ref<HTMLElement | undefined>,
+  isEditable: () => boolean,
+  handlers: ShortcutHandlers,
+) {
   function isModKey(e: KeyboardEvent): boolean {
     return e.ctrlKey || e.metaKey;
   }
 
   function onKeyDown(e: KeyboardEvent) {
+    if (!isEditable()) return;
     const target = e.target as HTMLElement;
+    // Preserve page-level shortcuts for a standalone map. Embedded maps only
+    // handle keys from their own surface, leaving host controls alone.
+    if (target === document.body || e.target === document || e.target === window) {
+      if (document.querySelectorAll('.mindmap-wrapper').length !== 1) return;
+    } else if (!wrapper.value?.contains(target)) {
+      return;
+    }
     // Don't handle if target is an input/textarea (except escape)
     if (
       target.tagName === 'INPUT'
