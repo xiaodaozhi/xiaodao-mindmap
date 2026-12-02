@@ -1,17 +1,16 @@
 <template>
   <div
-    ref="wrapperRef"
     :class="['mindmap-wrapper', `mindmap-theme-${theme}`, { 'mindmap-readonly': !editable }]"
-    tabindex="-1"
     :style="wrapperStyle"
   >
     <div class="canvas-toolbar">
       <button
+        type="button"
         v-if="editable"
         class="canvas-tb-btn"
         :disabled="!canUndo"
         :title="t('toolbar.undo')"
-        @click="handleUndo"
+        @click="undo"
       >
         <svg
           width="16"
@@ -25,11 +24,12 @@
         ><path d="M3 10h10a5 5 0 0 1 0 10H9" /><polyline points="7 6 3 10 7 14" /></svg>
       </button>
       <button
+        type="button"
         v-if="editable"
         class="canvas-tb-btn"
         :disabled="!canRedo"
         :title="t('toolbar.redo')"
-        @click="handleRedo"
+        @click="redo"
       >
         <svg
           width="16"
@@ -43,6 +43,7 @@
         ><path d="M21 10H11a5 5 0 0 0 0 10h4" /><polyline points="17 6 21 10 17 14" /></svg>
       </button>
       <button
+        type="button"
         class="canvas-tb-btn"
         :disabled="zoomIndex >= zoomLevels.length - 1"
         :title="t('toolbar.zoomIn')"
@@ -78,7 +79,9 @@
           y2="11"
         /></svg>
       </button>
+      <span class="mm-zoom-level">{{ zoomLevel }}%</span>
       <button
+        type="button"
         class="canvas-tb-btn"
         :disabled="zoomIndex <= 0"
         :title="t('toolbar.zoomOut')"
@@ -110,6 +113,7 @@
         /></svg>
       </button>
       <button
+        type="button"
         class="canvas-tb-btn"
         :title="t('toolbar.resetView')"
         @click="resetView"
@@ -126,7 +130,8 @@
         ><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" /></svg>
       </button>
       <button
-        v-if="editable && selectedNodeId"
+        type="button"
+        v-if="editable && selectedNodeId !== null"
         class="canvas-tb-btn"
         :title="t('toolbar.addChild')"
         @click="addChild"
@@ -153,7 +158,8 @@
         /></svg>
       </button>
       <button
-        v-if="editable && selectedNodeId"
+        type="button"
+        v-if="editable && selectedNodeId !== null"
         class="canvas-tb-btn"
         :title="t('toolbar.edit')"
         @click="editSelectedNode"
@@ -170,7 +176,8 @@
         ><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
       </button>
       <button
-        v-if="editable && selectedNodeId && selectedNodeId !== innerRoot.id"
+        type="button"
+        v-if="editable && selectedNodeId !== null && selectedNodeId !== innerRoot.id"
         class="canvas-tb-btn"
         :title="t('toolbar.delete')"
         @click="deleteNode"
@@ -191,21 +198,23 @@
     <div
       ref="containerRef"
       class="canvas-container"
-      @pointerdown.capture="focusCanvas"
-      @mousedown="onCanvasMouseDown"
-      @wheel.prevent="onCanvasWheel"
-      @touchstart.prevent="onCanvasTouchStart"
-      @touchmove.prevent="onCanvasTouchMove"
-      @touchend="onCanvasTouchEnd"
+      :class="{ 'canvas-page-scroll': pageScroll }"
+      tabindex="0"
+      role="tree"
+      :aria-label="t('canvas.label')"
+      :aria-activedescendant="nodeDomId(selectedNode())"
+      @keydown="handleCanvasKey"
+      @pointerdown="onPointerDown"
+      @wheel="onCanvasWheel"
     >
       <svg
-        ref="svgRef"
-        :width="svgSize.width"
-        :height="svgSize.height"
+        role="presentation"
+        width="100%"
+        height="100%"
         :viewBox="`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`"
       >
         <!-- Connections -->
-        <g v-if="layout.connections.length > 0">
+        <g v-if="layout.connections.length > 0" v-memo="[layout.connections]">
           <path
             v-for="(conn, idx) in layout.connections"
             :key="'conn-' + idx"
@@ -220,14 +229,20 @@
         <g
           v-for="ln in layout.nodes"
           :key="ln.id"
+          v-memo="[ln, domPrefix, selectedNodeId === ln.id, editingNodeId === ln.id, dropTargetId === ln.id, editable, locale, editingNodeId === ln.id && editText]"
           :class="['mm-node-group', nodeClass(ln), nodeDragClass(ln)]"
-          @mousedown.stop="onNodeMouseDown($event, ln)"
-          @touchstart.stop.prevent="onNodeTouchStart($event, ln)"
-          @touchmove.stop.prevent="onNodeTouchMove"
-          @touchend.stop.prevent="onNodeTouchEnd"
-          @touchcancel.stop.prevent="onNodeTouchCancel"
+          :id="nodeDomId(ln)"
+          :data-node-id="ln.id"
+          role="treeitem"
+          tabindex="-1"
+          :aria-label="ln.text"
+          :aria-level="ln.depth + 1"
+          :aria-selected="selectedNodeId === ln.id"
+          :aria-expanded="ln.source.children.length ? !ln.collapsed : undefined"
+          @focus.self="selectNode(ln.id, true)"
           @dblclick.stop="editable && startEdit(ln)"
         >
+          <title>{{ ln.text }}</title>
           <!-- Node background -->
           <rect
             :x="ln.x"
@@ -256,8 +271,8 @@
               xmlns="http://www.w3.org/1999/xhtml"
               :class="['mm-edit-input', nodeClass(ln)]"
               @blur="finishEdit"
-              @keydown.enter.stop.prevent="finishEdit(); wrapperRef?.focus()"
-              @keydown.escape.stop="cancelEdit(); wrapperRef?.focus()"
+              :aria-label="t('toolbar.edit')"
+              @keydown="onEditKey"
               @mousedown.stop
               @touchstart.stop
               @touchmove.stop
@@ -265,30 +280,31 @@
             >
           </foreignObject>
 
-          <text
-            v-else
-            :x="ln.x + ln.width / 2"
-            :y="ln.y + ln.height / 2"
-            text-anchor="middle"
-            dominant-baseline="central"
-            :fill="nodeTextFill(ln)"
-            :font-size="nodeFontSize(ln)"
-            :font-weight="nodeFontWeight(ln)"
-            font-family="Arial, sans-serif"
-            class="mm-node-text"
-            style="pointer-events: none; user-select: none;"
-          >{{ ln.text || ' ' }}</text>
+          <foreignObject v-else :x="ln.x + 4" :y="ln.y" :width="ln.width - 8" :height="ln.height"
+            class="mm-label" aria-hidden="true"
+          >
+            <div xmlns="http://www.w3.org/1999/xhtml" class="mm-label-box" :style="{
+              color: nodeTextFill(ln), fontSize: nodeFontSize(ln) + 'px', fontWeight: nodeFontWeight(ln),
+            }">
+              <span dir="auto" class="mm-node-text">{{ ln.text || ' ' }}</span>
+            </div>
+          </foreignObject>
 
           <!-- Collapse/expand toggle -->
           <g
-            v-if="hasRealChildren(ln.id)"
+            v-if="ln.source.children.length"
             class="mm-collapse-btn"
-            @mousedown.stop
+            role="button"
+            tabindex="-1"
+            :aria-label="t(ln.collapsed ? 'node.expand' : 'node.collapse')"
+            :aria-expanded="!ln.collapsed"
+            @pointerdown.stop
+            @dblclick.stop
             @click.stop="toggleCollapse(ln)"
-            @touchstart.stop.prevent
-            @touchend.stop.prevent="toggleCollapse(ln)"
-            @touchcancel.stop.prevent
+            @keydown.enter.stop.prevent="toggleCollapse(ln)"
+            @keydown.space.stop.prevent="toggleCollapse(ln)"
           >
+            <rect :x="ln.x + ln.width" :y="ln.y" width="24" :height="ln.height" fill="transparent" />
             <circle
               :cx="ln.x + ln.width + 8"
               :cy="ln.y + ln.height / 2"
@@ -334,19 +350,19 @@
 
         <!-- Drop indicator (dashed placeholder child + connection) -->
         <g
-          v-if="isDragging && dropTargetId && dropInsertY !== -1"
+          v-if="isDragging && drop"
           class="mm-drop-indicator"
         >
           <path
-            :d="getBezierPath({ x: dropTargetEdgeX, y: dropTargetCenterY }, { x: dropTargetEdgeX + 80, y: dropInsertY + 18 })"
+            :d="getBezierPath(drop.from, { x: drop.placeholder.x, y: drop.placeholder.y + 18 })"
             fill="none"
             stroke="#16a34a"
             stroke-width="2"
             stroke-dasharray="6, 3"
           />
           <rect
-            :x="dropTargetEdgeX + 80"
-            :y="dropInsertY"
+            :x="drop.placeholder.x"
+            :y="drop.placeholder.y"
             width="120"
             height="36"
             rx="4"
@@ -376,17 +392,13 @@
             stroke-dasharray="5, 3"
             opacity="0.75"
           />
-          <text
-            :x="dragMouseSvgPos.x"
-            :y="dragMouseSvgPos.y"
-            text-anchor="middle"
-            dominant-baseline="central"
-            :fill="'var(--mm-node-text)'"
-            font-size="13"
-            font-family="Arial, sans-serif"
-            opacity="0.75"
-            style="pointer-events: none; user-select: none;"
-          >{{ draggedNodeText }}</text>
+          <foreignObject :x="dragMouseSvgPos.x - 56" :y="dragMouseSvgPos.y - 18"
+            width="112" height="36" class="mm-label" aria-hidden="true"
+          >
+            <div xmlns="http://www.w3.org/1999/xhtml" class="mm-label-box mm-ghost-label">
+              <span dir="auto" class="mm-node-text">{{ draggedNodeText }}</span>
+            </div>
+          </foreignObject>
         </g>
       </svg>
     </div>
@@ -394,23 +406,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import type { MindMapNode, LayoutNode } from './types';
+import { ref, shallowRef, triggerRef, toRaw, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import type { MindMapNode, MindMapProps, LayoutNode } from './types';
 import { useI18n } from './composables/useI18n';
 import { useUndoRedo } from './composables/useUndoRedo';
 import { useClipboard } from './composables/useClipboard';
 import { useKeyboard } from './composables/useKeyboard';
-import { useLayout } from './composables/useLayout';
-import { deepClone, generateId } from './composables/utils';
+import { layoutTree, findDrop, type PlacedNode } from './composables/useLayout';
+import { deepClone, generateId, matchesModel } from './composables/utils';
 
-const props = withDefaults(defineProps<{
-  modelValue: MindMapNode;
-  editable?: boolean;
-  theme?: 'light' | 'dark';
-  locale?: string;
-  width?: string | number;
-  height?: string | number;
-}>(), {
+const props = withDefaults(defineProps<MindMapProps>(), {
   editable: true,
   theme: 'light',
   locale: 'zh-CN',
@@ -439,36 +444,31 @@ const localeRef = computed(() => props.locale || 'zh-CN');
 const { t } = useI18n(localeRef);
 
 // --- Internal reactive data ---
-const innerRoot = ref<MindMapNode>(deepClone(props.modelValue));
-const browseRoot = ref<MindMapNode | null>(null);
-
-watch(() => props.modelValue, (val) => {
-  innerRoot.value = deepClone(val);
-  browseRoot.value = null;
-}, { deep: true });
+const innerRoot = shallowRef<MindMapNode>(props.modelValue);
+const browseRoot = shallowRef<MindMapNode | null>(null);
+let lastEmitted: MindMapNode | undefined;
+let expectedEcho: MindMapNode | undefined;
 
 function emitUpdate() {
-  emit('update:modelValue', deepClone(innerRoot.value));
+  triggerRef(innerRoot);
+  expectedEcho = innerRoot.value;
+  lastEmitted = deepClone(innerRoot.value);
+  emit('update:modelValue', lastEmitted);
 }
 
-// --- Undo/Redo ---
-const { canUndo, canRedo, pushState, undo, redo } = useUndoRedo(
+const { canUndo, canRedo, pushState, undo, redo, clearHistory } = useUndoRedo(
   () => innerRoot.value,
-  (node) => {
+  node => {
+    let selection = selectedNode();
+    cancelEdit();
+    resetDragState();
     innerRoot.value = node;
+    while (selection && !layout.value.byId.has(selection.id)) selection = selection.parent;
+    selectNode(selection?.id ?? null, true);
     emitUpdate();
   },
 );
-
-function handleUndo() {
-  undo();
-}
-function handleRedo() {
-  redo();
-}
-
-// --- Clipboard ---
-const { hasClipboard, copyNode, cutNode, pasteNode } = useClipboard();
+const { clipboard, copyNode, cutNode, pasteNode, consumeCut } = useClipboard();
 
 // --- State ---
 const selectedNodeId = ref<string | null>(null);
@@ -477,55 +477,43 @@ const editText = ref('');
 const editInputRef = ref<HTMLInputElement[]>();
 const isNewNodeEdit = ref(false);
 
-const wrapperRef = ref<HTMLElement>();
 const containerRef = ref<HTMLElement>();
-const svgRef = ref<SVGSVGElement>();
+const domPrefix = ref('');
+function nodeDomId(node?: PlacedNode) {
+  return domPrefix.value && node ? `${domPrefix.value}-${node.order}` : undefined;
+}
 
-// --- Drag & Drop ---
 const isDragging = ref(false);
 const dragNodeId = ref<string | null>(null);
-const dropTargetId = ref<string | null>(null);
 const dragStartPos = ref({ x: 0, y: 0 });
 const dragMouseSvgPos = ref({ x: 0, y: 0 });
-const dropInsertY = ref(-1);
-const isSameParentReorder = ref(false);
 const draggedNodeText = ref('');
-const dropTargetEdgeX = ref(0);
-const dropTargetCenterY = ref(0);
+const drop = shallowRef<ReturnType<typeof findDrop>>(null);
+const dropTargetId = computed(() => drop.value?.target.id);
+const layout = computed(() => layoutTree(browseRoot.value ?? innerRoot.value,
+  isDragging.value ? dragNodeId.value : null));
 
-// During a drag, reflow the preview without publishing a partial tree.
-const layout = useLayout(computed(() => {
-  if (!isDragging.value || !dragNodeId.value) return browseRoot.value ?? innerRoot.value;
-  const preview = deepClone(innerRoot.value);
-  removeNodeById(preview, dragNodeId.value);
-  return preview;
-}));
+function selectedNode() {
+  return selectedNodeId.value === null ? undefined : layout.value.byId.get(selectedNodeId.value);
+}
 
-watch(() => props.editable, (editable) => {
+watch(() => props.editable, () => {
   browseRoot.value = null;
-  if (!editable) {
-    cancelEdit();
-    selectedNodeId.value = null;
-    resetDragState();
-    cleanupNodeTouch();
-  }
+  cancelEdit();
+  selectNode(null);
+  resetDragState();
 });
 
 // --- ViewBox / Panning / Zoom ---
 const zoomLevels = [10, 25, 33, 50, 75, 100, 150, 200, 300, 500, 700, 1000];
-const zoomIndex = ref(6); // index of 100%
+const defaultZoomIndex = zoomLevels.indexOf(100);
+const zoomIndex = ref(defaultZoomIndex);
 const zoomLevel = computed(() => zoomLevels[zoomIndex.value]);
 
 const viewBox = ref({ x: 0, y: 0, w: 1000, h: 700 });
 const isPanning = ref(false);
-const panStart = ref({ x: 0, y: 0 });
 const panViewStart = ref({ x: 0, y: 0 });
 const containerRect = ref({ width: 1000, height: 700 });
-
-const svgSize = computed(() => ({
-  width: '100%',
-  height: '100%',
-}));
 
 function updateContainerRect() {
   if (containerRef.value) {
@@ -565,169 +553,65 @@ function zoomAtPoint(clientX: number, clientY: number, newIndex: number) {
   };
 }
 
-// --- Helper: find node by id ---
-function findNodeById(root: MindMapNode, id: string): MindMapNode | null {
-  if (root.id === id) return root;
-  for (const c of root.children) {
-    const found = findNodeById(c, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-// --- Helper: check if a node is a descendant of another ---
-function isDescendantOf(root: MindMapNode, nodeId: string, ancestorId: string): boolean {
-  const ancestor = findNodeById(root, ancestorId);
-  if (!ancestor) return false;
-  return !!findNodeById(ancestor, nodeId);
-}
-
-// --- Helper: hit-test a layout node ---
-function hitTestNode(clientX: number, clientY: number, ln: LayoutNode): boolean {
-  if (!containerRef.value) return false;
-  const rect = containerRef.value.getBoundingClientRect();
-  const scale = (zoomLevel.value ?? 100) / 100;
-  const svgX = viewBox.value.x + (clientX - rect.left) / scale;
-  const svgY = viewBox.value.y + (clientY - rect.top) / scale;
-  return svgX >= ln.x && svgX <= ln.x + ln.width && svgY >= ln.y && svgY <= ln.y + ln.height;
-}
-
-// --- Helper: check if cursor is to the right of a node (for drop-as-child) ---
-function isRightOfNode(clientX: number, clientY: number, ln: LayoutNode): boolean {
-  if (!containerRef.value) return false;
-  const rect = containerRef.value.getBoundingClientRect();
-  const scale = (zoomLevel.value ?? 100) / 100;
-  const svgX = viewBox.value.x + (clientX - rect.left) / scale;
-  const svgY = viewBox.value.y + (clientY - rect.top) / scale;
-  return svgX > ln.x + ln.width && svgX < ln.x + ln.width + 300 && svgY >= ln.y && svgY <= ln.y + ln.height;
-}
-
-// --- Helper: check if cursor is in the children-area region of a node ---
-function isInChildrenArea(clientX: number, clientY: number, ln: LayoutNode): boolean {
-  if (!containerRef.value) return false;
-  const rect = containerRef.value.getBoundingClientRect();
-  const scale = (zoomLevel.value ?? 100) / 100;
-  const svgX = viewBox.value.x + (clientX - rect.left) / scale;
-  const svgY = viewBox.value.y + (clientY - rect.top) / scale;
-
-  const node = findNodeById(innerRoot.value, ln.id);
-  if (!node || node.children.length === 0 || node.collapsed) return false;
-
-  // Compute bounding box of children
-  const childLayouts = layout.value.nodes.filter((n) =>
-    node.children.some((c) => c.id === n.id),
-  );
-  if (childLayouts.length === 0) return false;
-
-  let top = Infinity;
-  let bottom = -Infinity;
-  let right = -Infinity;
-  for (const child of childLayouts) {
-    if (child.y < top) top = child.y;
-    if (child.y + child.height > bottom) bottom = child.y + child.height;
-    if (child.x + child.width > right) right = child.x + child.width;
-  }
-  // Pad slightly
-  top -= 10;
-  bottom += 10;
-  right += 10;
-
-  return svgX >= ln.x + ln.width && svgX <= right && svgY >= top && svgY <= bottom;
-}
-
-// --- Helper: find parent of node ---
-function findParentById(root: MindMapNode, id: string): MindMapNode | null {
-  for (const c of root.children) {
-    if (c.id === id) return root;
-    const found = findParentById(c, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-// --- Helper: remove node from parent ---
-function removeNodeById(root: MindMapNode, id: string): boolean {
-  const idx = root.children.findIndex((c) => c.id === id);
-  if (idx !== -1) {
-    root.children.splice(idx, 1);
-    return true;
-  }
-  for (const c of root.children) {
-    if (removeNodeById(c, id)) return true;
-  }
-  return false;
+function selectNode(id: string | null, reveal = false) {
+  selectedNodeId.value = id;
+  const node = reveal && selectedNode();
+  if (!node || !containerRef.value) return;
+  const box = viewBox.value;
+  const margin = Math.min(12, box.w / 8, box.h / 8);
+  if (node.x < box.x + margin) box.x = node.x - margin;
+  else if (node.x + node.width > box.x + box.w - margin) box.x = node.x + node.width - box.w + margin;
+  if (node.y < box.y + margin) box.y = node.y - margin;
+  else if (node.y + node.height > box.y + box.h - margin) box.y = node.y + node.height - box.h + margin;
 }
 
 // --- Add child ---
 function addChild() {
-  const targetId = selectedNodeId.value ?? innerRoot.value.id;
-  const parent = findNodeById(innerRoot.value, targetId);
-  if (!parent) return;
-  pushState();
-  const newNode: MindMapNode = {
-    id: generateId(),
-    text: t('node.defaultText'),
-    children: [],
-  };
-  parent.children.push(newNode);
-  selectedNodeId.value = newNode.id;
-  emitUpdate();
-  nextTick(() => startEditById(newNode.id));
+  const parent = selectedNode()?.source;
+  if (!parent) return false;
+  return insertNode(parent, parent.children.length);
 }
 
-// --- Add sibling ---
 function addSibling() {
-  if (!selectedNodeId.value || selectedNodeId.value === innerRoot.value.id) return;
-  const parent = findParentById(innerRoot.value, selectedNodeId.value);
-  if (!parent) return;
-  pushState();
-  const idx = parent.children.findIndex((c) => c.id === selectedNodeId.value);
-  const newNode: MindMapNode = {
-    id: generateId(),
-    text: t('node.defaultText'),
-    children: [],
-  };
-  parent.children.splice(idx + 1, 0, newNode);
-  selectedNodeId.value = newNode.id;
-  emitUpdate();
-  nextTick(() => startEditById(newNode.id));
+  const node = selectedNode();
+  const parent = node?.parent?.source;
+  if (!parent || !node) return false;
+  return insertNode(parent, parent.children.indexOf(node.source) + 1);
 }
 
-// --- Delete ---
+function insertNode(parent: MindMapNode, index: number) {
+  pushState();
+  const node = { id: generateId(), text: t('node.defaultText'), children: [] };
+  if (parent.collapsed) parent.collapsed = false;
+  parent.children.splice(index, 0, node);
+  emitUpdate();
+  selectNode(node.id, true);
+  startEdit(layout.value.byId.get(node.id)!, true);
+}
+
 function deleteNode() {
-  if (!selectedNodeId.value || selectedNodeId.value === innerRoot.value.id) return;
+  const node = selectedNode();
+  const parent = node?.parent?.source;
+  if (!node || !parent) return false;
   pushState();
-  removeNodeById(innerRoot.value, selectedNodeId.value);
-  selectedNodeId.value = null;
-  editingNodeId.value = null;
+  parent.children.splice(parent.children.indexOf(node.source), 1);
+  selectNode(null);
+  cancelEdit();
   emitUpdate();
 }
 
-// --- Edit ---
-function startEdit(ln: LayoutNode) {
-  editingNodeId.value = ln.id;
-  const node = findNodeById(innerRoot.value, ln.id);
-  editText.value = node?.text === t('node.defaultText') ? '' : (node?.text ?? '');
-  isNewNodeEdit.value = false;
+function startEdit(node: LayoutNode, isNew = false) {
+  selectNode(node.id, true);
+  editingNodeId.value = node.id;
+  editText.value = isNew ? '' : node.text;
+  isNewNodeEdit.value = isNew;
   nextTick(focusEditInput);
 }
 
 function editSelectedNode() {
-  if (!selectedNodeId.value) return;
-  const node = layout.value.nodes.find((ln) => ln.id === selectedNodeId.value);
-  if (node) {
-    startEdit(node);
-  }
-}
-
-function startEditById(id: string) {
-  if (!props.editable) return;
-  const node = findNodeById(innerRoot.value, id);
-  if (!node) return;
-  editingNodeId.value = id;
-  editText.value = node.text === t('node.defaultText') ? '' : node.text;
-  isNewNodeEdit.value = true;
-  nextTick(focusEditInput);
+  const node = selectedNode();
+  if (!node) return false;
+  startEdit(node);
 }
 
 function focusEditInput() {
@@ -737,161 +621,115 @@ function focusEditInput() {
 }
 
 function finishEdit() {
-  if (!props.editable || !editingNodeId.value) return;
-  const node = findNodeById(innerRoot.value, editingNodeId.value);
-  if (node) {
-    // Don't pushState for newly created nodes - the creation already did it.
-    // This way create+rename is a single undo step.
-    if (!isNewNodeEdit.value) {
-      pushState();
-    }
-    node.text = editText.value.trim() || t('node.defaultText');
-    emitUpdate();
-  }
+  if (!props.editable || editingNodeId.value === null) return;
+  const node = layout.value.byId.get(editingNodeId.value)?.source;
+  const text = editText.value.trim() || t('node.defaultText');
   editingNodeId.value = null;
+  if (!node || node.text === text || node.text === editText.value) return;
+  if (!isNewNodeEdit.value) pushState();
+  node.text = text;
+  emitUpdate();
 }
 
 function cancelEdit() {
   editingNodeId.value = null;
 }
 
-function isEditInputTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && !!target.closest('.mm-edit-input');
-}
-
-function focusCanvas(e: PointerEvent) {
-  if (!isEditInputTarget(e.target)) wrapperRef.value?.focus({ preventScroll: true });
-}
-
-function finishEditFromOutside(target: EventTarget | null) {
-  if (!editingNodeId.value || isEditInputTarget(target)) return;
-  finishEdit();
-}
-
-function onDocumentTouchStart(e: TouchEvent) {
-  finishEditFromOutside(e.target);
+function onEditKey(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229 || (e.target as HTMLInputElement & { composing?: boolean }).composing) return;
+  if (e.key !== 'Enter' && e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === 'Enter') finishEdit();
+  else cancelEdit();
+  containerRef.value?.focus({ preventScroll: true });
 }
 
 // --- Cut/Copy/Paste ---
 function handleCut() {
-  if (!selectedNodeId.value || selectedNodeId.value === innerRoot.value.id) return;
-  const node = findNodeById(innerRoot.value, selectedNodeId.value);
-  if (!node) return;
-  cutNode(node);
-  pushState();
-  removeNodeById(innerRoot.value, selectedNodeId.value);
-  selectedNodeId.value = null;
-  emitUpdate();
+  const node = selectedNode();
+  if (!node?.parent) return false;
+  cutNode(node.source);
+  return deleteNode();
 }
 
 function handleCopy() {
-  if (!selectedNodeId.value) return;
-  const node = findNodeById(innerRoot.value, selectedNodeId.value);
-  if (!node) return;
-  copyNode(node);
+  const node = selectedNode();
+  if (!node) return false;
+  copyNode(node.source);
 }
 
-function handlePaste(): boolean {
-  if (!hasClipboard.value) return false;
+function handlePaste() {
+  const parent = selectedNodeId.value === null ? innerRoot.value : selectedNode()?.source;
+  if (!parent) return false;
   const node = pasteNode();
   if (!node) return false;
-  const targetId = selectedNodeId.value ?? innerRoot.value.id;
-  const parent = findNodeById(innerRoot.value, targetId);
-  if (!parent) return false;
   pushState();
-  // Regenerate IDs to avoid conflicts
-  regenerateIds(node);
+  if (parent.collapsed) parent.collapsed = false;
   parent.children.push(node);
-  selectedNodeId.value = node.id;
+  consumeCut();
   emitUpdate();
-  return true;
+  selectNode(node.id, true);
 }
 
-function regenerateIds(node: MindMapNode) {
-  node.id = generateId();
-  for (const c of node.children) {
-    regenerateIds(c);
+function navigate(key: string) {
+  const node = selectedNode();
+  if (!node) { selectNode(innerRoot.value.id, true); return; }
+  let next: PlacedNode | undefined;
+  if (key === 'ArrowLeft') next = node.parent;
+  else if (key === 'ArrowRight') {
+    if (node.collapsed && node.source.children.length) { toggleCollapse(node); return; }
+    next = node.children[0];
+  } else if (node.parent) {
+    const siblings = node.parent.children;
+    next = siblings[siblings.indexOf(node) + (key === 'ArrowUp' ? -1 : 1)];
   }
+  if (!next) return false;
+  selectNode(next.id, true);
 }
 
-// --- Navigation (arrow key sibling selection) ---
-function selectPrevSibling() {
-  if (!selectedNodeId.value || selectedNodeId.value === innerRoot.value.id) return;
-  const parent = findParentById(innerRoot.value, selectedNodeId.value);
-  if (!parent) return;
-  const idx = parent.children.findIndex((c) => c.id === selectedNodeId.value);
-  if (idx > 0) {
-    selectedNodeId.value = parent.children[idx - 1]!.id;
-  }
-}
-
-function selectNextSibling() {
-  if (!selectedNodeId.value || selectedNodeId.value === innerRoot.value.id) return;
-  const parent = findParentById(innerRoot.value, selectedNodeId.value);
-  if (!parent) return;
-  const idx = parent.children.findIndex((c) => c.id === selectedNodeId.value);
-  if (idx < parent.children.length - 1) {
-    selectedNodeId.value = parent.children[idx + 1]!.id;
-  }
-}
-
-function selectParentNode() {
-  if (!selectedNodeId.value || selectedNodeId.value === innerRoot.value.id) return;
-  const parent = findParentById(innerRoot.value, selectedNodeId.value);
-  if (parent) {
-    selectedNodeId.value = parent.id;
-  }
-}
-
-function selectFirstChild() {
-  if (!selectedNodeId.value) return;
-  const node = findNodeById(innerRoot.value, selectedNodeId.value);
-  if (node && node.children.length > 0) {
-    selectedNodeId.value = node.children[0]!.id;
-  }
-}
-
-// --- Keyboard ---
-useKeyboard(wrapperRef, () => props.editable, {
-  onUndo: handleUndo,
-  onRedo: handleRedo,
-  onCut: handleCut,
-  onCopy: handleCopy,
-  onPaste: handlePaste,
-  onTab: addChild,
-  onEnter: addSibling,
-  onDelete: deleteNode,
-  onEscape: () => {
-    if (editingNodeId.value) {
-      cancelEdit();
-    } else {
-      selectedNodeId.value = null;
-    }
+const editCommand = (fn: () => void | boolean) => () => props.editable ? fn() : false;
+const onCanvasKey = useKeyboard({
+  'Mod+z': editCommand(() => canUndo.value ? undo() : false),
+  'Mod+Shift+z': editCommand(() => canRedo.value ? redo() : false),
+  'Mod+y': editCommand(() => canRedo.value ? redo() : false),
+  'Mod+c': editCommand(handleCopy),
+  'Mod+x': editCommand(handleCut),
+  'Mod+v': editCommand(handlePaste),
+  Tab: editCommand(addChild),
+  Enter: editCommand(addSibling),
+  F2: editCommand(editSelectedNode),
+  Delete: editCommand(deleteNode),
+  Backspace: editCommand(deleteNode),
+  Escape: () => {
+    if (dragNodeId.value !== null) { resetDragState(); }
+    else if (selectedNodeId.value !== null) selectNode(null);
+    else return false;
   },
-  onArrowUp: selectPrevSibling,
-  onArrowDown: selectNextSibling,
-  onArrowLeft: selectParentNode,
-  onArrowRight: selectFirstChild,
+  ' ': () => {
+    const node = selectedNode();
+    if (!node?.source.children.length) return false;
+    toggleCollapse(node);
+  },
+  ArrowLeft: () => navigate('ArrowLeft'), ArrowRight: () => navigate('ArrowRight'),
+  ArrowUp: () => navigate('ArrowUp'), ArrowDown: () => navigate('ArrowDown'),
 });
 
-// --- Collapse/Expand ---
-function hasRealChildren(id: string): boolean {
-  const node = findNodeById(innerRoot.value, id);
-  return node ? node.children.length > 0 : false;
+function handleCanvasKey(event: KeyboardEvent) {
+  if (!isDragging.value || event.key === 'Escape') onCanvasKey(event);
 }
 
-function toggleCollapse(ln: LayoutNode) {
-  if (!props.editable) {
-    browseRoot.value ??= deepClone(innerRoot.value);
-    const node = findNodeById(browseRoot.value, ln.id);
-    if (node) node.collapsed = !node.collapsed;
-    return;
-  }
-  const node = findNodeById(innerRoot.value, ln.id);
-  if (!node) return;
-  pushState();
+function toggleCollapse(ln: PlacedNode) {
+  containerRef.value?.focus({ preventScroll: true });
+  let selected = selectedNode();
+  while (selected && selected.id !== ln.id) selected = selected.parent;
+  if (selected) selectNode(ln.id);
+  if (!props.editable && !browseRoot.value) browseRoot.value = deepClone(innerRoot.value);
+  const node = layout.value.byId.get(ln.id)!.source;
+  if (props.editable) pushState();
   node.collapsed = !node.collapsed;
-  emitUpdate();
+  if (props.editable) emitUpdate();
+  else triggerRef(browseRoot);
 }
 
 // --- Node styling by depth (0=root, 1=level2, 2+=normal) ---
@@ -978,315 +816,167 @@ function clientToSvg(clientX: number, clientY: number): { x: number; y: number }
   };
 }
 
-function startNodeDrag(ln: LayoutNode, clientX: number, clientY: number): boolean {
-  if (!props.editable) return false;
-  // Don't allow dragging the root node
-  if (ln.id === innerRoot.value.id) {
-    selectedNodeId.value = ln.id;
-    return false;
-  }
-  // Record drag start; defer selection to pointer release
-  dragStartPos.value = { x: clientX, y: clientY };
-  dragNodeId.value = ln.id;
-  isDragging.value = false;
-  dropTargetId.value = null;
-  dropInsertY.value = -1;
-  isSameParentReorder.value = false;
-  draggedNodeText.value = ln.text ?? '';
-  return true;
-}
+type Point = { x: number; y: number };
+const pointers = new Map<number, Point>();
+let pressedNode: PlacedNode | undefined;
+let moved = false;
+let frame = 0;
+let pinch: { distance: number; level: number; anchor: Point } | undefined;
 
 function resetDragState() {
+  cancelDragFrame();
   isDragging.value = false;
   dragNodeId.value = null;
-  dropTargetId.value = null;
-  dropInsertY.value = -1;
-  isSameParentReorder.value = false;
+  pressedNode = undefined;
+  drop.value = null;
+  isPanning.value = false;
+  pinch = undefined;
+  pointers.clear();
 }
 
-function updateNodeDrag(clientX: number, clientY: number): boolean {
-  if (!dragNodeId.value) return false;
-
-  const dx = clientX - dragStartPos.value.x;
-  const dy = clientY - dragStartPos.value.y;
-  if (!isDragging.value && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
-    // The layout preview hides the subtree until drop.
-    isDragging.value = true;
-  }
-
-  if (isDragging.value) {
-    // Update ghost position
-    const svgPos = clientToSvg(clientX, clientY);
-    dragMouseSvgPos.value = svgPos;
-
-    const layoutNodes = layout.value.nodes;
-    let target: LayoutNode | null = null;
-
-    // Find which layout node the cursor is hitting or is to its right
-    for (const ln of layoutNodes) {
-      if (ln.id === dragNodeId.value) continue;
-      if (
-        hitTestNode(clientX, clientY, ln)
-        || isRightOfNode(clientX, clientY, ln)
-        || isInChildrenArea(clientX, clientY, ln)
-      ) {
-        target = ln;
-        break;
-      }
-    }
-
-    // Validate: can't drop on self or descendants of the dragged node
-    if (target && isDescendantOf(innerRoot.value, target.id, dragNodeId.value)) {
-      target = null;
-    }
-
-    if (!target) {
-      dropTargetId.value = null;
-      dropInsertY.value = -1;
-      isSameParentReorder.value = false;
-      return true;
-    }
-
-    // Unified: always treat as drop-as-child
-    isSameParentReorder.value = false;
-    dropTargetId.value = target.id;
-
-    // Capture target edge info for the drop indicator
-    dropTargetEdgeX.value = target.x + target.width;
-    dropTargetCenterY.value = target.y + target.height / 2;
-
-    // Find where a new child placeholder should go
-    const targetNode = findNodeById(innerRoot.value, target.id);
-    const targetChildren = targetNode ? targetNode.children : [];
-    const targetChildrenLayouts = layoutNodes.filter(
-      (ln) => targetChildren.some((c) => c.id === ln.id) && ln.id !== dragNodeId.value,
-    );
-
-    // Default: append at end of children or right below target
-    if (targetChildrenLayouts.length === 0) {
-      dropInsertY.value = target.y + target.height / 2 - 18;
-    } else {
-      // Determine insertion point based on cursor Y relative to children
-      const curY = svgPos.y;
-      let insertIdx = targetChildrenLayouts.length;
-      for (let i = 0; i < targetChildrenLayouts.length; i++) {
-        const child = targetChildrenLayouts[i]!;
-        const childMidY = child.y + child.height / 2;
-        if (curY < childMidY) {
-          insertIdx = i;
-          break;
-        }
-      }
-      if (insertIdx === 0) {
-        dropInsertY.value = targetChildrenLayouts[0]!.y - 18 - 20;
-      } else if (insertIdx >= targetChildrenLayouts.length) {
-        const last = targetChildrenLayouts[targetChildrenLayouts.length - 1]!;
-        dropInsertY.value = last.y + last.height + 20;
-      } else {
-        const prev = targetChildrenLayouts[insertIdx - 1]!;
-        const next = targetChildrenLayouts[insertIdx]!;
-        dropInsertY.value = (prev.y + prev.height + next.y) / 2 - 18;
-      }
-    }
-  }
-
-  return true;
+function cancelDragFrame() {
+  if (frame) cancelAnimationFrame(frame);
+  frame = 0;
 }
 
-function finishNodeDrag(selectOnTap: boolean): boolean {
-  if (isDragging.value && dragNodeId.value) {
-    const node = findNodeById(innerRoot.value, dragNodeId.value);
-    const target = dropTargetId.value && findNodeById(innerRoot.value, dropTargetId.value);
-    if (props.editable && node && target && node !== innerRoot.value && !findNodeById(node, target.id)) {
-      const nextChild = layout.value.nodes.find((ln) =>
-        target.children.some((c) => c.id === ln.id) && dragMouseSvgPos.value.y < ln.y + ln.height / 2,
-      );
-      pushState();
-      removeNodeById(innerRoot.value, node.id);
-      const index = nextChild ? target.children.findIndex((c) => c.id === nextChild.id) : target.children.length;
-      target.children.splice(index, 0, node);
-      target.collapsed = false;
-      selectedNodeId.value = node.id;
-      emitUpdate();
-    }
-    resetDragState();
-    return true;
-  }
+function pinchPoints() {
+  const [a, b] = pointers.values();
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+}
 
-  if (!isDragging.value && dragNodeId.value) {
-    // Click/tap without drag - just select
-    if (selectOnTap) {
-      selectedNodeId.value = dragNodeId.value;
-    }
+function onPointerDown(e: PointerEvent) {
+  if (e.button !== 0 || !(e.target instanceof Element) || e.target.closest('input,.mm-collapse-btn')) return;
+  const canvas = containerRef.value!;
+  const position = { x: e.clientX, y: e.clientY };
+  if (e.pointerType !== 'touch') e.preventDefault();
+  canvas.focus({ preventScroll: true });
+  pointers.set(e.pointerId, position);
+  if (pointers.size === 2) {
+    cancelDragFrame();
     dragNodeId.value = null;
-    return true;
-  }
-
-  return false;
-}
-
-function onNodeMouseDown(e: MouseEvent, ln: LayoutNode) {
-  if (e.button !== 0) return;
-  finishEditFromOutside(e.target);
-  startNodeDrag(ln, e.clientX, e.clientY);
-  // Prevent canvas panning from starting
-  e.stopPropagation();
-}
-
-function onCanvasMouseDown(e: MouseEvent) {
-  finishEditFromOutside(e.target);
-  if (e.button === 0) {
-    // Start panning
-    isPanning.value = true;
-    panStart.value = { x: e.clientX, y: e.clientY };
-    panViewStart.value = { x: viewBox.value.x, y: viewBox.value.y };
-  }
-}
-
-function onMouseMove(e: MouseEvent) {
-  if (updateNodeDrag(e.clientX, e.clientY)) {
-    return;
-  }
-
-  if (!isPanning.value) return;
-  const scale = (zoomLevel.value ?? 100) / 100;
-  const dx = (e.clientX - panStart.value.x) / scale;
-  const dy = (e.clientY - panStart.value.y) / scale;
-  viewBox.value.x = panViewStart.value.x - dx;
-  viewBox.value.y = panViewStart.value.y - dy;
-}
-
-function onMouseUp() {
-  finishNodeDrag(true);
-  isPanning.value = false;
-}
-
-// --- Touch events (mobile pan / pinch-zoom) ---
-const touchStartDist = ref(0);
-const touchStartZoomIndex = ref(0);
-const touchNodeId = ref<string | null>(null);
-const touchNodeStartPos = ref({ x: 0, y: 0 });
-const touchNodeMoved = ref(false);
-const TOUCH_TAP_TOLERANCE = 8;
-
-function getTouchDist(t1: Touch, t2: Touch): number {
-  const dx = t1.clientX - t2.clientX;
-  const dy = t1.clientY - t2.clientY;
-  return Math.sqrt(dx * dx + dy * dy);
-}
-
-function getTouchCenter(t1: Touch, t2: Touch): { x: number; y: number } {
-  return {
-    x: (t1.clientX + t2.clientX) / 2,
-    y: (t1.clientY + t2.clientY) / 2,
-  };
-}
-
-function onNodeTouchStart(e: TouchEvent, ln: LayoutNode) {
-  finishEditFromOutside(e.target);
-  if (e.touches.length !== 1) {
-    onNodeTouchCancel();
-    return;
-  }
-  const touch = e.touches[0];
-  if (!touch) return;
-  touchNodeId.value = ln.id;
-  touchNodeStartPos.value = { x: touch.clientX, y: touch.clientY };
-  touchNodeMoved.value = false;
-  startNodeDrag(ln, touch.clientX, touch.clientY);
-}
-
-function onNodeTouchMove(e: TouchEvent) {
-  if (!touchNodeId.value) return;
-  if (e.touches.length !== 1) {
-    onNodeTouchCancel();
-    return;
-  }
-  const touch = e.touches[0];
-  if (!touch) return;
-  const dx = touch.clientX - touchNodeStartPos.value.x;
-  const dy = touch.clientY - touchNodeStartPos.value.y;
-  if (Math.abs(dx) > TOUCH_TAP_TOLERANCE || Math.abs(dy) > TOUCH_TAP_TOLERANCE) {
-    touchNodeMoved.value = true;
-  }
-  if (touchNodeMoved.value) {
-    updateNodeDrag(touch.clientX, touch.clientY);
-  }
-}
-
-function onNodeTouchEnd() {
-  finishNodeDrag(!touchNodeMoved.value);
-  cleanupNodeTouch();
-}
-
-function onNodeTouchCancel() {
-  resetDragState();
-  cleanupNodeTouch();
-}
-
-function cleanupNodeTouch() {
-  touchNodeId.value = null;
-  touchNodeMoved.value = false;
-}
-
-function onCanvasTouchStart(e: TouchEvent) {
-  finishEditFromOutside(e.target);
-  const list = Array.from(e.touches);
-  if (list.length === 1) {
-    // Single finger - start panning
-    isPanning.value = true;
-    panStart.value = { x: list[0]!.clientX, y: list[0]!.clientY };
-    panViewStart.value = { x: viewBox.value.x, y: viewBox.value.y };
-  } else if (list.length === 2) {
-    // Two fingers - start pinch zoom
+    isDragging.value = false;
+    pressedNode = undefined;
+    drop.value = null;
     isPanning.value = false;
-    touchStartDist.value = getTouchDist(list[0]!, list[1]!);
-    touchStartZoomIndex.value = zoomIndex.value;
+    const mid = pinchPoints();
+    pinch = { distance: mid.distance, level: zoomLevel.value!, anchor: clientToSvg(mid.x, mid.y) };
+    return;
+  }
+  if (pointers.size !== 1) return;
+  const id = e.target.closest('[data-node-id]')?.getAttribute('data-node-id');
+  pressedNode = id == null ? undefined : layout.value.byId.get(id);
+  moved = false;
+  dragStartPos.value = position;
+  panViewStart.value = { x: viewBox.value.x, y: viewBox.value.y };
+  const pageGesture = props.pageScroll && e.pointerType === 'touch';
+  if (pressedNode?.parent && props.editable && !pageGesture) {
+    dragNodeId.value = pressedNode.id;
+    draggedNodeText.value = pressedNode.text;
+  } else {
+    isPanning.value = !pageGesture && (!pressedNode || !props.editable);
   }
 }
 
-function onCanvasTouchMove(e: TouchEvent) {
-  const list = Array.from(e.touches);
-  if (list.length === 1 && isPanning.value) {
-    const scale = (zoomLevel.value ?? 100) / 100;
-    const dx = (list[0]!.clientX - panStart.value.x) / scale;
-    const dy = (list[0]!.clientY - panStart.value.y) / scale;
-    viewBox.value.x = panViewStart.value.x - dx;
-    viewBox.value.y = panViewStart.value.y - dy;
-  } else if (list.length === 2) {
-    const dist = getTouchDist(list[0]!, list[1]!);
-    const ratio = dist / touchStartDist.value;
-    // Find nearest zoom level by ratio
-    const targetLevel = Math.round(touchStartZoomIndex.value * ratio);
-    const clamped = Math.max(0, Math.min(zoomLevels.length - 1, targetLevel));
-    if (clamped !== zoomIndex.value) {
-      const center = getTouchCenter(list[0]!, list[1]!);
-      zoomAtPoint(center.x, center.y, clamped);
+function updateDrop(clientX: number, clientY: number) {
+  const rect = containerRef.value!.getBoundingClientRect();
+  const scale = zoomLevel.value! / 100;
+  const x = viewBox.value.x + (clientX - rect.left) / scale;
+  const y = viewBox.value.y + (clientY - rect.top) / scale;
+  dragMouseSvgPos.value = { x, y };
+  drop.value = clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom
+    ? null : findDrop(layout.value.columns, x, y);
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pointers.size === 2) {
+    const mid = pinchPoints();
+    if (!pinch.distance) return;
+    const desired = pinch.level * mid.distance / pinch.distance;
+    zoomIndex.value = zoomLevels.reduce((best, level, i) =>
+      Math.abs(level - desired) < Math.abs(zoomLevels[best]! - desired) ? i : best, 0);
+    applyZoom();
+    const rect = containerRef.value!.getBoundingClientRect();
+    const scale = zoomLevel.value! / 100;
+    viewBox.value.x = pinch.anchor.x - (mid.x - rect.left) / scale;
+    viewBox.value.y = pinch.anchor.y - (mid.y - rect.top) / scale;
+    return;
+  }
+  if (pointers.size !== 1) return;
+  const dx = e.clientX - dragStartPos.value.x;
+  const dy = e.clientY - dragStartPos.value.y;
+  const threshold = e.pointerType === 'touch' ? 8 : 4;
+  if (!moved && Math.max(Math.abs(dx), Math.abs(dy)) <= threshold) return;
+  moved = true;
+  if (dragNodeId.value !== null) {
+    if (!isDragging.value) {
+      // The original node disappears during reflow. Capture on the stable canvas.
+      const canvas = containerRef.value!;
+      if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
+      canvas.focus({ preventScroll: true });
+      isDragging.value = true;
+    }
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      const latest = pointers.get(e.pointerId);
+      if (latest) updateDrop(latest.x, latest.y);
+    });
+  } else if (isPanning.value) {
+    const scale = zoomLevel.value! / 100;
+    viewBox.value.x = panViewStart.value.x - dx / scale;
+    viewBox.value.y = panViewStart.value.y - dy / scale;
+  }
+}
+
+function commitDrop() {
+  const slot = drop.value;
+  const node = pressedNode;
+  if (!slot || !node?.parent || !props.editable) return;
+  const origin = node.parent.source.children;
+  const target = slot.target.source;
+  const from = origin.indexOf(node.source);
+  const before = slot.beforeId == null ? target.children.length : target.children.findIndex(c => c.id === slot.beforeId);
+  if (from < 0 || before < 0) return;
+  const index = origin === target.children && from < before ? before - 1 : before;
+  if (origin === target.children && index === from) return;
+  pushState();
+  origin.splice(from, 1);
+  target.children.splice(index, 0, node.source);
+  target.collapsed = false;
+  resetDragState();
+  emitUpdate();
+  selectNode(node.id, true);
+}
+
+function onPointerUp(e: PointerEvent) {
+  if (!pointers.has(e.pointerId)) return;
+  if (!pinch && pointers.size === 1) {
+    if (isDragging.value) {
+      cancelDragFrame();
+      updateDrop(e.clientX, e.clientY);
+      commitDrop();
+    } else if (!moved) {
+      selectNode(props.editable && pressedNode ? pressedNode.id : null);
     }
   }
+  resetDragState();
 }
 
-function onCanvasTouchEnd(_e: TouchEvent) {
-  isPanning.value = false;
-  touchStartDist.value = 0;
+function onPointerCancel(e: PointerEvent) {
+  if (pointers.has(e.pointerId)) resetDragState();
 }
 
 function onCanvasWheel(e: WheelEvent) {
-  let newIndex = zoomIndex.value;
-  if (e.deltaY < 0) {
-    if (zoomIndex.value < zoomLevels.length - 1) newIndex = zoomIndex.value + 1;
-  } else {
-    if (zoomIndex.value > 0) newIndex = zoomIndex.value - 1;
-  }
-  if (newIndex === zoomIndex.value) return;
-  zoomAtPoint(e.clientX, e.clientY, newIndex);
+  if (!e.deltaY || (props.pageScroll && !e.ctrlKey && !e.metaKey)) return;
+  const next = Math.min(zoomLevels.length - 1, Math.max(0, zoomIndex.value + (e.deltaY < 0 ? 1 : -1)));
+  if (next === zoomIndex.value) return;
+  e.preventDefault();
+  zoomAtPoint(e.clientX, e.clientY, next);
 }
 
-// --- Click on empty canvas to deselect ---
-watch(selectedNodeId, () => { /* tracked */ });
-
 function resetView() {
-  zoomIndex.value = 6; // 100%
+  zoomIndex.value = defaultZoomIndex;
   initView();
 }
 
@@ -1320,39 +1010,50 @@ function initView() {
   viewBox.value.y = ry - containerRect.value.height * 0.5 / scale;
 }
 
+watch(() => {
+  const input = props.modelValue;
+  if (toRaw(input) === lastEmitted && expectedEcho && matchesModel(input, expectedEcho)) return null;
+  return deepClone(input);
+}, replacement => {
+  if (!replacement) return;
+  lastEmitted = expectedEcho = undefined;
+  cancelEdit();
+  resetDragState();
+  clearHistory();
+  clipboard.value = null;
+  selectNode(null);
+  browseRoot.value = null;
+  const changedRoot = replacement.id !== innerRoot.value.id;
+  innerRoot.value = replacement;
+  if (changedRoot && containerRef.value) initView();
+}, { immediate: true });
+
+let observer: ResizeObserver | undefined;
 onMounted(() => {
-  window.addEventListener('mousemove', onMouseMove);
-  window.addEventListener('mouseup', onMouseUp);
-  document.addEventListener('touchstart', onDocumentTouchStart, true);
-
+  domPrefix.value = `mindmap-${generateId()}`;
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
+  window.addEventListener('blur', resetDragState);
   let initialized = false;
-  const resizeObserver = new ResizeObserver(() => {
+  const resize = () => {
     updateContainerRect();
-    applyZoom();
-    if (!initialized && containerRect.value.width > 0 && containerRect.value.height > 0 && layout.value.nodes.length > 0) {
-      initialized = true;
-      initView();
-    }
-  });
-  if (containerRef.value) {
-    resizeObserver.observe(containerRef.value);
-  }
-
-  // Also watch layout changes for initial data load
-  watch(layout, (val) => {
-    updateContainerRect();
-    applyZoom();
-    if (!initialized && containerRect.value.width > 0 && containerRect.value.height > 0 && val.nodes.length > 0) {
-      initialized = true;
-      initView();
-    }
-  }, { deep: true });
+    if (!containerRect.value.width || !containerRect.value.height) return;
+    if (!initialized) { initialized = true; initView(); }
+    else applyZoom();
+  };
+  observer = new ResizeObserver(resize);
+  observer.observe(containerRef.value!);
+  resize();
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('mousemove', onMouseMove);
-  window.removeEventListener('mouseup', onMouseUp);
-  document.removeEventListener('touchstart', onDocumentTouchStart, true);
+  observer?.disconnect();
+  resetDragState();
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerCancel);
+  window.removeEventListener('blur', resetDragState);
 });
 </script>
 
@@ -1417,7 +1118,7 @@ onBeforeUnmount(() => {
   cursor: grabbing;
 }
 
-.canvas-container svg {
+.canvas-container > svg {
   display: block;
   width: 100%;
   height: 100%;
@@ -1431,10 +1132,13 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   z-index: 50;
 }
 
 .canvas-tb-btn {
+  flex: none;
   width: 28px;
   height: 28px;
   border: 1px solid var(--mm-toolbar-border);
@@ -1465,13 +1169,27 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* In browse mode, gestures over nodes pan and zoom the canvas. */
-.mindmap-readonly .mm-node-group {
-  pointer-events: none;
+.mindmap-readonly .mm-node-group { cursor: grab; }
+.mm-label { overflow: hidden; pointer-events: none; }
+.mm-label-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  user-select: none;
 }
-
-.mindmap-readonly .mm-collapse-btn {
-  pointer-events: auto;
+.mm-ghost-label { color: var(--mm-node-text); font-size: 13px; }
+.mm-node-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.canvas-page-scroll { touch-action: pan-y; }
+.canvas-container:focus-visible { outline: 2px solid var(--mm-selected-border); outline-offset: -2px; }
+.mm-zoom-level { font-size: 11px; text-align: center; color: var(--mm-toolbar-text); background: var(--mm-toolbar-bg); }
+@media (pointer: coarse) {
+  .canvas-tb-btn { width: 40px; height: 40px; }
 }
 
 .mm-node-rect:hover {

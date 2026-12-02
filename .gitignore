@@ -4,3 +4,4 @@ dist-demo/
 .workbuddy/
 .DS_Store
 *.local
+test-results/

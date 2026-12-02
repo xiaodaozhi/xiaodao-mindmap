@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Vue 3](https://img.shields.io/badge/Vue-3.4+-42b883.svg)](https://vuejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4+-3178C6.svg)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-5.4+-646CFF.svg)](https://vitejs.dev/)
+[![Vite](https://img.shields.io/badge/Vite-8.3+-646CFF.svg)](https://vitejs.dev/)
 
 一个功能丰富、可交互的思维导图组件，基于 **Vue 3** 开发，使用 **TypeScript** 编写，并由 **Vite** 打包。在 SVG 画布上渲染层级化的思维导图，支持就地编辑、拖拽重组、撤销/重做、剪切/复制/粘贴、折叠/展开、缩放与平移、完整的键盘操作、亮色/暗色主题以及国际化。所有纯逻辑都放在小型、单一职责的组合式函数中，使视图层保持轻量、代码易于阅读与扩展。
 
@@ -20,17 +20,17 @@
 
 - **SVG 画布编辑**：直接在 SVG 画布上点击、双击、平移和重组节点。
 - **v-model 双向绑定**：通过双向绑定让思维导图数据与你的应用状态保持同步。
-- **拖拽重组**：将任意节点拖到另一个节点上，即可将其作为子节点重新挂接；拖动时会有实时的放置指示线与"幽灵"预览提示落点。
+- **拖拽重组**：将非根节点拖到另一个节点上，即可将其作为子节点重新挂接；拖动时会有实时的放置指示线与"幽灵"预览提示落点。
 - **缩放与平移**：工具栏缩放按钮、以光标为锚点的滚轮缩放、在空白画布上拖拽平移，以及在触摸设备上的双指捏合缩放。
 - **折叠与展开**：任何拥有子节点的节点右侧都带有内联的 `+` / `−` 切换按钮。
 - **撤销与重做**：工具栏按钮与键盘快捷键，背后是上限 50 步的历史栈。
 - **剪切、复制与粘贴**：组件内部的剪贴板，用于在画布内移动或复制子树。
-- **就地文本编辑**：双击任意节点（或在新建节点上按 Enter）即可通过 SVG `foreignObject` 输入框就地修改文本。
+- **就地文本编辑**：双击节点或按 F2即可通过 SVG `foreignObject` 输入框就地修改文本。
 - **可设定尺寸容器**：通过 `width` / `height` 属性控制画布大小（默认撑满父容器）。
 
 ### 布局与渲染
 
-- **树形布局算法**：自动的从左到右树形布局，采用基于"轮廓 (contour)"的重叠避让算法（见 [布局算法](#布局算法)）。
+- **树形布局算法**：自动的从左到右树形布局，采用按子树高度排布以避免重叠（见 [布局算法](#布局算法)）。
 - **贝塞尔曲线**：父子节点之间使用平滑的三次贝塞尔曲线连接。
 - **按层级样式**：根节点、二级节点、更深层节点拥有各自独立的视觉样式。
 
@@ -87,12 +87,13 @@ npm run dev
 
 ```vue
 <template>
-  <MindMap v-model="mindMapData" :editable="editable" theme="light" locale="zh-CN" />
+  <MindMap v-model="mindMapData" :height="480" :editable="editable" theme="light" locale="zh-CN" />
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
 import MindMap from 'xiaodao-mindmap'
+import 'xiaodao-mindmap/style.css'
 import type { MindMapNode } from 'xiaodao-mindmap'
 
 const editable = ref(true)
@@ -133,6 +134,7 @@ import type { MindMapNode } from './components/mindmap/types'
 |------|------|---------|-------------|
 | `modelValue` | `MindMapNode` | *必填* | 思维导图数据树的根节点（通过 `v-model` 绑定）。 |
 | `editable` | `boolean` | `true` | 设为 `false` 进入浏览模式，支持运行时切换。 |
+| `pageScroll` | `boolean` | `false` | 嵌入滚动页面时启用。单指滚动交给页面，双指操作导图，Ctrl/Cmd + 滚轮缩放。 |
 | `theme` | `'light' \| 'dark'` | `'light'` | 颜色主题。会切换包装元素上的 `mindmap-theme-*` 类。 |
 | `locale` | `string` | `'zh-CN'` | UI 语言键。内置 `'zh-CN'` 与 `'en-US'`。未知键回退到 `'en-US'`。 |
 | `width` | `string \| number` | *(100%)* | 包装宽度。传入 `number` 视为像素；传入 `string` 原样使用（如 `'50vw'`、`'600px'`）。 |
@@ -213,7 +215,7 @@ xiaodao-mindmap/
 │               ├── useI18n.ts          # 国际化组合式函数
 │               ├── useUndoRedo.ts      # 撤销 / 重做栈管理
 │               ├── useClipboard.ts     # 剪切 / 复制 / 粘贴内部剪贴板
-│               ├── useKeyboard.ts      # 全局键盘快捷键处理
+│               ├── useKeyboard.ts      # 画布键盘快捷键处理
 │               ├── useLayout.ts        # 树形布局算法
 │               └── utils.ts            # 公共工具（deepClone、generateId）
 └── img/
@@ -222,33 +224,17 @@ xiaodao-mindmap/
 
 ### 设计原则
 
-- **唯一可变副本**：`innerRoot`（`modelValue` 的深拷贝）是唯一可变副本；`props.modelValue` 被视为不可变输入。
-- **单向数据流**：`modelValue` -> `innerRoot`（深拷贝，响应式）-> `useLayout` 计算属性 -> SVG 渲染。每次变更都通过 `update:modelValue` 把深拷贝 emit 出去。
-- **轻量视图层加组合式函数**：所有纯逻辑都放在 `composables/` 下单一职责的小型组合式函数中；`MindMap.vue` 只负责视图状态与 SVG/DOM 交互。
-- **基于轮廓的布局**：布局算法在**每一个**深度层级避免"表亲"子树重叠，而不仅是最直接子节点。
-- **CSS 变量主题**：每种颜色都是一个 `--mm-*` 自定义属性，使用者无需改动组件代码即可换肤。
-- **SVG `viewBox` 缩放**：缩放与平移完全以 `viewBox` 表达，保证任意缩放下命中测试都正确。
-
-完整的设计（数据流、基于轮廓的布局算法、撤销/重做、剪贴板、键盘、拖拽重组机制、缩放/平移与主题）详见 **[DOC.ZH.md](./DOC.ZH.md)**（英文版见 **[DOC.md](./DOC.md)**）。
-
----
+组件维护独立的工作副本，编辑通过 `update:modelValue` 回传整棵树。同一份对象的正常回传保留撤销历史，宿主替换或从外部修改模型时会开启新的编辑会话。详细说明见 [设计文档](./DOC.ZH.md)。
 
 ## 布局算法
 
-树采用基于轮廓的算法进行从左到右布局（`composables/useLayout.ts`）：
-
-1. **度量**：递归计算每个子树的相对 `y`、`totalHeight`，以及一个**轮廓**（`Map<depth, {min, max}>`）描述其在每一深度层级占据的垂直跨度。单个子节点直接放在父节点右侧（无垂直偏移）；多个子节点先自上而下堆叠，再整体相对父节点垂直居中。
-2. **展平**：通过累加父节点偏移得到每个节点的绝对 `x`/`y`，计算父节点上的连接锚点，并为每个非根节点产出一条 `Connection`。
-
-关键常量：`NODE_WIDTH = 120`、`NODE_HEIGHT = 36`、`H_GAP = 80`、`V_GAP = 20`、`STEP_X = 200`。由于轮廓按深度追踪，即便隔了几层，表亲节点也不会相撞。完整算法见 **[DOC.ZH.md](./DOC.ZH.md)**。
-
----
+组件先迭代计算子树高度，再安排绝对坐标。节点宽 120、高 36，水平间距 80，垂直间距 20。每组子树围绕父节点垂直居中。每列按纵坐标建立索引，拖动时优先命中节点本体，再定位相邻插入区。
 
 ## 拖拽重组（重新挂接）
 
-将任意节点拖到另一个节点上即可重新挂接（`MindMap.vue` + 组合式函数）：
+将非根节点拖到另一个节点上即可重新挂接（`MindMap.vue` + 组合式函数）：
 
-- 指针需移动超过 **4px** 拖拽才开始，因此单纯的轻点只会选中节点。
+- 鼠标需移动超过 **4px**、触摸超过 **8px** 拖拽才开始，因此单纯的轻点只会选中节点。
 - 拖拽时，预览会暂时隐藏被拖动的子树，兄弟节点随即重排，拖动的节点随光标移动。
 - **放置指示**（虚线占位框）精确显示节点将落下的位置。目标是被拖节点自身或其后代时会被拒绝。
 - 放置成功后才更新导图，整次移动可一步撤销。取消拖拽或切换到浏览模式时，预览随即结束。
@@ -259,7 +245,7 @@ xiaodao-mindmap/
 
 ## 键盘快捷键
 
-以下快捷键在编辑模式下生效。
+Tab 可以进入画布，方向键开始选择。浏览模式也支持方向键和空格折叠。编辑模式选中节点后，Tab 新增子节点。用 Escape 清除选择后按 Tab 离开，Shift+Tab 可直接向前离开。
 
 ### 导航
 
@@ -278,7 +264,7 @@ xiaodao-mindmap/
 | `Delete` / `Backspace` | 删除选中的非根节点 |
 | `双击` | 就地编辑节点文本 |
 | `Enter`（新建节点上） | 提交新建节点的文本 |
-| `Escape` | 取消编辑 / 取消选中 |
+| `Escape` | 取消编辑、拖拽或选中 |
 
 ### 剪贴板与历史
 
@@ -344,7 +330,7 @@ xiaodao-mindmap/
 所有颜色都是包装元素上 `.mindmap-theme-light` 与 `.mindmap-theme-dark` 类作用域内的 CSS 自定义属性。你可以从自己的样式表中覆盖其中任意变量来重新定制外观，而无需改动组件代码：
 
 ```css
-.mindmap-theme-light {
+.mindmap-wrapper.mindmap-theme-light {
   --mm-bg: #ffffff;
   --mm-node-root-bg: #4A90D9;
   --mm-node-root-text: #ffffff;
@@ -360,13 +346,11 @@ xiaodao-mindmap/
 
 ### 自定义主题
 
-通过 `theme` 属性切换主题，或包裹组件并覆盖 CSS 变量实现完全定制：
+通过 `theme` 切换主题，在组件根元素上覆盖 CSS 变量。
 
 ```vue
 <template>
-  <div style="--mm-bg: #1a1a2e; --mm-node-text: #e0e0e0;">
-    <MindMap v-model="data" theme="dark" />
-  </div>
+  <MindMap v-model="data" theme="dark" style="--mm-bg: #1a1a2e; --mm-node-text: #e0e0e0" />
 </template>
 ```
 
@@ -374,7 +358,7 @@ xiaodao-mindmap/
 
 ## 国际化
 
-翻译文件位于 `src/components/mindmap/i18n/{zh-CN,en-US}.ts`，为扁平的 键到字符串 映射。`useI18n` 组合式函数会解析当前语言（未知键回退到 `en-US`）并暴露 `t(key)`。
+翻译文件位于 `src/components/mindmap/i18n/{zh-CN,en-US}.ts`，为扁平的 键到字符串 映射。`useI18n` 组合式函数会解析当前语言（未知语言回退到 `en-US`）并暴露 `t(key)`。
 
 要新增语言，在 `i18n/` 下新建文件，在 `useI18n.ts` 的 `locales` 中注册，并通过 `locale` 属性传入键名即可。现有键包含 `toolbar.*`（undo、redo、addChild、edit、delete、resetView、zoomIn、zoomOut）与 `node.*`（addChild、addSibling、delete、edit、copy、cut、paste、defaultText）。
 
@@ -391,6 +375,10 @@ npm run dev
 
 # 仅做类型检查
 npm run typecheck
+
+# 浏览器回归
+npx playwright install chromium firefox webkit
+npm test
 ```
 
 开发服务器默认运行在 `http://localhost:5173`。
@@ -421,7 +409,7 @@ npm run preview
 
 ### CI/CD
 
-项目包含一个 GitHub Actions 工作流（`.github/workflows/publish.yml`），在发布时构建并将库发布到 npm。
+合并请求会运行浏览器回归和发布包使用方检查。项目包含一个发布工作流（`.github/workflows/publish.yml`），在发布时构建并将库发布到 npm。
 
 ---
 
@@ -430,10 +418,10 @@ npm run preview
 | 层 | 技术 | 版本 |
 |----|------|------|
 | 框架 | Vue 3（Composition API + `<script setup>`） | ^3.4 |
-| 构建 | Vite | ^5.4 |
+| 构建 | Vite | ^8.3 |
 | 语言 | TypeScript（strict） | ^5.4 |
 | 渲染 | SVG（DOM + `<path>` 贝塞尔） | - |
-| 类型检查 | vue-tsc | ^2.0 |
+| 类型检查 | vue-tsc | ^3.3 |
 | 包管理器 | npm | - |
 | CSS | 作用域 CSS + CSS 自定义属性 | - |
 
@@ -453,7 +441,7 @@ npm run preview
 - [x] 就地文本编辑（SVG `foreignObject`）
 - [x] 亮色与暗色主题
 - [x] 国际化（zh-CN / en-US）
-- [x] 贝塞尔连线 + 基于轮廓的布局
+- [x] 贝塞尔连线与按子树高度排布
 
 ### 中期
 
@@ -469,7 +457,7 @@ npm run preview
 
 - [ ] 自定义节点渲染器的插件系统
 - [ ] 持久化适配器（离线优先）
-- [ ] 移动端优化工具栏
+- [x] 可滚动的工具栏与更大的触摸按钮
 
 ---
 
@@ -477,7 +465,7 @@ npm run preview
 
 需要支持以下特性的现代浏览器：
 
-- `crypto.randomUUID()`（用于生成节点 ID）
+- Pointer Events 和 `ResizeObserver`（用于手势和容器尺寸适配）
 - SVG `foreignObject`（用于就地文本编辑）
 - CSS 自定义属性（用于主题）
 

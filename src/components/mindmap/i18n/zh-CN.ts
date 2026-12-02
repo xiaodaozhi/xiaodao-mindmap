@@ -1,4 +1,7 @@
 export default {
+  'canvas.label': '思维导图',
+  'node.expand': '展开分支',
+  'node.collapse': '折叠分支',
   'toolbar.undo': '撤销',
   'toolbar.redo': '重做',
   'toolbar.addChild': '添加子节点',

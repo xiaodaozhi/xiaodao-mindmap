@@ -25,3 +25,13 @@ export interface Connection {
   from: { x: number; y: number };
   to: { x: number; y: number };
 }
+
+export interface MindMapProps {
+  modelValue: MindMapNode;
+  editable?: boolean;
+  pageScroll?: boolean;
+  theme?: 'light' | 'dark';
+  locale?: string;
+  width?: string | number;
+  height?: string | number;
+}

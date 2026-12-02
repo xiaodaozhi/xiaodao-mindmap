@@ -26,7 +26,10 @@
       />
     </main>
     <aside class="app-debug">
-      <pre>{{ JSON.stringify(mindMapData, null, 2) }}</pre>
+      <details @toggle="showModel = ($event.currentTarget as HTMLDetailsElement).open">
+        <summary>{{ currentLocale === 'zh-CN' ? '查看导图数据' : 'View map data' }}</summary>
+        <pre v-if="showModel">{{ JSON.stringify(mindMapData, null, 2) }}</pre>
+      </details>
     </aside>
   </div>
 </template>
@@ -39,6 +42,7 @@ import type { MindMapNode } from './components/mindmap/types'
 document.title = '小刀思维导图 | Xiaodao Mindmap'
 
 const currentTheme = ref<'light' | 'dark'>('light')
+const showModel = ref(false)
 const editable = ref(true)
 const currentLocale = ref<string>('zh-CN')
 

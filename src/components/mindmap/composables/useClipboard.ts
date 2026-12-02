@@ -1,11 +1,9 @@
-import { ref, computed } from 'vue';
+import { shallowRef } from 'vue';
 import type { MindMapNode, ClipboardData } from '../types';
 import { deepClone } from './utils';
 
 export function useClipboard() {
-  const clipboard = ref<ClipboardData | null>(null);
-
-  const hasClipboard = computed(() => clipboard.value !== null);
+  const clipboard = shallowRef<ClipboardData | null>(null);
 
   function copyNode(node: MindMapNode) {
     clipboard.value = {
@@ -23,12 +21,14 @@ export function useClipboard() {
 
   function pasteNode(): MindMapNode | null {
     if (!clipboard.value) return null;
-    const node = deepClone(clipboard.value.node);
-    if (clipboard.value.isCut) {
-      clipboard.value = null;
-    }
-    return node;
+    return deepClone(clipboard.value.node, true);
   }
 
-  return { clipboard, hasClipboard, copyNode, cutNode, pasteNode };
+  function consumeCut() {
+    if (clipboard.value?.isCut) {
+      clipboard.value = null;
+    }
+  }
+
+  return { consumeCut, clipboard, copyNode, cutNode, pasteNode };
 }

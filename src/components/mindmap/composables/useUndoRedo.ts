@@ -1,37 +1,42 @@
-import { ref, computed } from 'vue';
+import { shallowReactive, computed } from 'vue';
 import type { MindMapNode } from '../types';
 import { deepClone } from './utils';
 
 export function useUndoRedo(getCurrentNode: () => MindMapNode, onRestore: (node: MindMapNode) => void) {
-  const undoStack = ref<MindMapNode[]>([]);
-  const redoStack = ref<MindMapNode[]>([]);
+  const undoStack = shallowReactive<MindMapNode[]>([]);
+  const redoStack = shallowReactive<MindMapNode[]>([]);
   const maxStackSize = 50;
 
-  const canUndo = computed(() => undoStack.value.length > 0);
-  const canRedo = computed(() => redoStack.value.length > 0);
+  const canUndo = computed(() => undoStack.length > 0);
+  const canRedo = computed(() => redoStack.length > 0);
 
   function pushState() {
     const snapshot = deepClone(getCurrentNode());
-    undoStack.value.push(snapshot);
-    if (undoStack.value.length > maxStackSize) {
-      undoStack.value.shift();
+    undoStack.push(snapshot);
+    if (undoStack.length > maxStackSize) {
+      undoStack.shift();
     }
-    redoStack.value = [];
+    redoStack.length = 0;
   }
 
   function undo() {
     if (!canUndo.value) return;
-    redoStack.value.push(deepClone(getCurrentNode()));
-    const prev = undoStack.value.pop()!;
-    onRestore(deepClone(prev));
+    redoStack.push(deepClone(getCurrentNode()));
+    const prev = undoStack.pop()!;
+    onRestore(prev);
   }
 
   function redo() {
     if (!canRedo.value) return;
-    undoStack.value.push(deepClone(getCurrentNode()));
-    const next = redoStack.value.pop()!;
-    onRestore(deepClone(next));
+    undoStack.push(deepClone(getCurrentNode()));
+    const next = redoStack.pop()!;
+    onRestore(next);
   }
 
-  return { canUndo, canRedo, pushState, undo, redo };
+  function clearHistory() {
+    undoStack.length = 0;
+    redoStack.length = 0;
+  }
+
+  return { clearHistory, canUndo, canRedo, pushState, undo, redo };
 }

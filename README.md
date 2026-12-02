@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Vue 3](https://img.shields.io/badge/Vue-3.4+-42b883.svg)](https://vuejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.4+-3178C6.svg)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-5.4+-646CFF.svg)](https://vitejs.dev/)
+[![Vite](https://img.shields.io/badge/Vite-8.3+-646CFF.svg)](https://vitejs.dev/)
 
 A feature-rich, interactive mind map component for **Vue 3**, written in **TypeScript** and bundled with **Vite**. Render hierarchical mind maps on an SVG canvas with inline editing, drag-and-drop restructuring, undo/redo, cut/copy/paste, collapse/expand, zoom and pan, full keyboard control, light/dark themes, and internationalization. All pure logic lives in small, single-purpose composables, keeping the view layer thin and the code easy to follow or extend.
 
@@ -20,17 +20,17 @@ A feature-rich, interactive mind map component for **Vue 3**, written in **TypeS
 
 - **SVG canvas editing**: click, double-click, pan, and restructure nodes directly on an SVG canvas.
 - **v-model binding**: two-way data binding keeps the mind map data in sync with your application state.
-- **Drag and drop restructuring**: drag any node onto another to reparent it as a child; a live drop indicator and ghost preview show where it will land.
+- **Drag and drop restructuring**: drag a non-root node onto another to reparent it as a child; a live drop indicator and ghost preview show where it will land.
 - **Zoom and pan**: toolbar zoom buttons, mouse-wheel zoom (anchored at the cursor), drag-to-pan on empty canvas, plus pinch-zoom on touch devices.
 - **Collapse and expand**: inline `+` / `−` toggle buttons on any node that has children.
 - **Undo and redo**: toolbar buttons and keyboard shortcuts backed by a 50-state history stack.
 - **Cut, copy, and paste**: an internal clipboard for moving or copying subtrees within the canvas.
-- **Inline text editing**: double-click any node (or press Enter on a new node) to edit its text in place via an SVG `foreignObject` input.
+- **Inline text editing**: double-click a node or use F2 to edit its text in place via an SVG `foreignObject` input.
 - **Sized container**: control the canvas size with the `width` / `height` props (defaults to 100% of the parent).
 
 ### Layout and Rendering
 
-- **Tree layout algorithm**: automatic left-to-right tree layout with contour-based overlap avoidance (see [Layout Algorithm](#layout-algorithm)).
+- **Tree layout algorithm**: automatic left-to-right tree layout with subtree-height packing (see [Layout Algorithm](#layout-algorithm)).
 - **Bezier curves**: smooth cubic Bezier connections between parent and child nodes.
 - **Depth-based styling**: root, level-2, and deeper nodes have distinct visual styles.
 
@@ -87,12 +87,13 @@ Navigate to `http://localhost:5173` to see the demo application.
 
 ```vue
 <template>
-  <MindMap v-model="mindMapData" :editable="editable" theme="light" locale="zh-CN" />
+  <MindMap v-model="mindMapData" :height="480" :editable="editable" theme="light" locale="zh-CN" />
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
 import MindMap from 'xiaodao-mindmap'
+import 'xiaodao-mindmap/style.css'
 import type { MindMapNode } from 'xiaodao-mindmap'
 
 const editable = ref(true)
@@ -133,6 +134,7 @@ import type { MindMapNode } from './components/mindmap/types'
 |------|------|---------|-------------|
 | `modelValue` | `MindMapNode` | *required* | Root node of the mind map data tree (bound with `v-model`). |
 | `editable` | `boolean` | `true` | Set to `false` for browse mode. The mode can change at runtime. |
+| `pageScroll` | `boolean` | `false` | Enable for scrolling host pages. One finger scrolls the page, two fingers navigate the map, and Ctrl/Cmd + wheel zooms. |
 | `theme` | `'light' \| 'dark'` | `'light'` | Color theme. Switches the `mindmap-theme-*` class on the wrapper. |
 | `locale` | `string` | `'zh-CN'` | UI language key. Built-in: `'zh-CN'` and `'en-US'`. Unknown keys fall back to `'en-US'`. |
 | `width` | `string \| number` | *(100%)* | Wrapper width. A `number` is treated as pixels; a `string` is used as-is (e.g. `'50vw'`, `'600px'`). |
@@ -213,7 +215,7 @@ xiaodao-mindmap/
 │               ├── useI18n.ts          # Internationalization composable
 │               ├── useUndoRedo.ts      # Undo / redo stack management
 │               ├── useClipboard.ts     # Cut / copy / paste internal clipboard
-│               ├── useKeyboard.ts      # Global keyboard shortcut handler
+│               ├── useKeyboard.ts      # Canvas keyboard shortcut handler
 │               ├── useLayout.ts        # Tree layout algorithm
 │               └── utils.ts            # Shared utilities (deepClone, generateId)
 └── img/
@@ -222,33 +224,17 @@ xiaodao-mindmap/
 
 ### Design Principles
 
-- **Single source of truth**: `innerRoot` (a deep clone of `modelValue`) is the only mutable copy. `props.modelValue` is treated as immutable input.
-- **One-way data flow**: `modelValue` -> `innerRoot` (deep clone, reactive) -> `useLayout` computed -> SVG render. Every mutation emits a deep clone back out via `update:modelValue`.
-- **Thin view plus composables**: all pure logic lives in small, single-responsibility composables under `composables/`; `MindMap.vue` only owns view state and SVG/DOM interaction.
-- **Contour-based layout**: the layout algorithm prevents overlap between cousin subtrees at every depth level, not just immediate children.
-- **CSS-variable theming**: every color is a `--mm-*` custom property, so consumers can reskin the component without touching its code.
-- **SVG `viewBox` zoom**: zoom and pan are expressed purely as `viewBox` changes, keeping hit-testing correct at any scale.
-
-The full design (data flow, the contour layout algorithm, undo/redo, clipboard, keyboard, drag-and-drop mechanics, zoom/pan, and theming) is documented in **[DOC.md](./DOC.md)** (中文版见 **[DOC.ZH.md](./DOC.ZH.md)**).
-
----
+The component edits a private working copy and emits the complete tree through `update:modelValue`. Returning that object through `v-model` preserves undo history. Replacing the model or changing it externally starts a new editing session. See the [design document](./DOC.md).
 
 ## Layout Algorithm
 
-The tree is laid out left-to-right using a contour-based algorithm (`composables/useLayout.ts`):
-
-1. **Measure**: recursively compute each subtree's relative `y`, its `totalHeight`, and a **contour** (`Map<depth, {min, max}>`) describing the vertical span it occupies at each depth. A single child is placed directly to the right of its parent (no vertical offset); multiple children are stacked and then centered around the parent.
-2. **Flatten**: accumulate absolute `x`/`y` by adding parent offsets, compute the connection anchor on the parent, and emit one `Connection` per non-root node.
-
-Key constants: `NODE_WIDTH = 120`, `NODE_HEIGHT = 36`, `H_GAP = 80`, `V_GAP = 20`, `STEP_X = 200`. Because the contour is tracked per depth, cousins never collide even several levels down. See **[DOC.md](./DOC.md)** for the complete algorithm.
-
----
+The component measures subtree heights iteratively and then assigns absolute positions. Nodes measure 120 by 36 units, with horizontal gaps of 80 and vertical gaps of 20. Each group of subtrees is centered on its parent. A per-column vertical index resolves node bodies before adjacent insertion areas during a drag.
 
 ## Drag and Drop (Reparenting)
 
-Drag any node onto another to reparent it (`MindMap.vue` + composables):
+Drag a non-root node onto another to reparent it (`MindMap.vue` + composables):
 
-- A **4px threshold** must be crossed before a drag begins, so a simple tap just selects the node.
+- A **4px mouse threshold** (8px for touch) must be crossed before a drag begins, so a simple tap just selects the node.
 - During a drag, the preview hides the subtree so siblings reflow and a ghost follows the cursor.
 - The **drop indicator** (dashed placeholder) shows precisely where the node will land. A target that is the dragged node itself or its descendant is rejected.
 - A successful drop updates the tree in one undo step. Cancelling the drag or switching to browse mode discards the preview.
@@ -259,7 +245,7 @@ See **[DOC.md](./DOC.md)** for the full mechanics.
 
 ## Keyboard Shortcuts
 
-These shortcuts apply in edit mode.
+Tab into the canvas and use an arrow key to select the root. Arrow navigation and Space to toggle a branch also work in browse mode. In edit mode, Tab creates a child of the selected node. Press Escape then Tab to leave, or Shift+Tab to move backward.
 
 ### Navigation
 
@@ -267,7 +253,7 @@ These shortcuts apply in edit mode.
 |------|--------|
 | `↑` / `↓` | Select previous / next sibling |
 | `←` | Select parent node |
-| `→` | Select first child |
+| `→` | Expand the branch or select its first child |
 
 ### Editing
 
@@ -278,7 +264,7 @@ These shortcuts apply in edit mode.
 | `Delete` / `Backspace` | Delete the selected non-root node |
 | `Double-click` | Edit node text in place |
 | `Enter` (on a new node) | Commit the new node's text |
-| `Escape` | Cancel editing / deselect |
+| `Escape` | Cancel editing, cancel a drag, or deselect |
 
 ### Clipboard and History
 
@@ -344,7 +330,7 @@ Zoom levels (percent): `10, 25, 33, 50, 75, 100, 150, 200, 300, 500, 700, 1000` 
 All colors are CSS custom properties scoped under the `.mindmap-theme-light` and `.mindmap-theme-dark` classes on the wrapper. Override any of them from your own stylesheet to reskin the component without touching its code:
 
 ```css
-.mindmap-theme-light {
+.mindmap-wrapper.mindmap-theme-light {
   --mm-bg: #ffffff;
   --mm-node-root-bg: #4A90D9;
   --mm-node-root-text: #ffffff;
@@ -360,13 +346,11 @@ All colors are CSS custom properties scoped under the `.mindmap-theme-light` and
 
 ### Custom Theme
 
-Switch themes via the `theme` prop, or wrap the component and override CSS variables for full customization:
+Switch themes with the `theme` prop and override CSS variables on the component root.
 
 ```vue
 <template>
-  <div style="--mm-bg: #1a1a2e; --mm-node-text: #e0e0e0;">
-    <MindMap v-model="data" theme="dark" />
-  </div>
+  <MindMap v-model="data" theme="dark" style="--mm-bg: #1a1a2e; --mm-node-text: #e0e0e0" />
 </template>
 ```
 
@@ -374,7 +358,7 @@ Switch themes via the `theme` prop, or wrap the component and override CSS varia
 
 ## Internationalization
 
-Translations live in `src/components/mindmap/i18n/{zh-CN,en-US}.ts` as flat key to string maps. The `useI18n` composable resolves the active locale (falling back to `en-US` for unknown keys) and exposes `t(key)`.
+Translations live in `src/components/mindmap/i18n/{zh-CN,en-US}.ts` as flat key to string maps. The `useI18n` composable resolves the active locale (falling back to `en-US` for unknown locales) and exposes `t(key)`.
 
 To add a language, create a new file in `i18n/`, register it in `useI18n.ts` (`locales`), and pass its key via the `locale` prop. Current keys include `toolbar.*` (undo, redo, addChild, edit, delete, resetView, zoomIn, zoomOut) and `node.*` (addChild, addSibling, delete, edit, copy, cut, paste, defaultText).
 
@@ -391,6 +375,10 @@ npm run dev
 
 # Type check only
 npm run typecheck
+
+# Browser regression suite
+npx playwright install chromium firefox webkit
+npm test
 ```
 
 The dev server runs on `http://localhost:5173` by default.
@@ -421,7 +409,7 @@ npm run preview
 
 ### CI/CD
 
-The project includes a GitHub Actions workflow (`.github/workflows/publish.yml`) that builds and publishes the library to npm on release.
+Pull requests run browser regressions and strict package-consumer checks. The project includes a GitHub Actions workflow (`.github/workflows/publish.yml`) that builds and publishes the library to npm on release.
 
 ---
 
@@ -430,10 +418,10 @@ The project includes a GitHub Actions workflow (`.github/workflows/publish.yml`)
 | Layer | Technology | Version |
 |-------|------------|---------|
 | Framework | Vue 3 (Composition API + `<script setup>`) | ^3.4 |
-| Build | Vite | ^5.4 |
+| Build | Vite | ^8.3 |
 | Language | TypeScript (strict) | ^5.4 |
 | Rendering | SVG (DOM + `<path>` Bezier) | - |
-| Type Checker | vue-tsc | ^2.0 |
+| Type Checker | vue-tsc | ^3.3 |
 | Package Manager | npm | - |
 | CSS | Scoped CSS + CSS Custom Properties | - |
 
@@ -453,7 +441,7 @@ The project includes a GitHub Actions workflow (`.github/workflows/publish.yml`)
 - [x] Inline text editing (SVG `foreignObject`)
 - [x] Light and dark theme
 - [x] Internationalization (zh-CN / en-US)
-- [x] Bezier connections + contour-based layout
+- [x] Bezier connections and subtree-height layout
 
 ### Mid-term
 
@@ -469,7 +457,7 @@ The project includes a GitHub Actions workflow (`.github/workflows/publish.yml`)
 
 - [ ] Plugin system for custom node renderers
 - [ ] Persistence adapters (offline-first)
-- [ ] Mobile-optimized toolbar
+- [x] Scrollable toolbar with larger touch targets
 
 ---
 
@@ -477,7 +465,7 @@ The project includes a GitHub Actions workflow (`.github/workflows/publish.yml`)
 
 Requires a modern browser with support for:
 
-- `crypto.randomUUID()` (for node ID generation)
+- Pointer Events and `ResizeObserver` (for gestures and container resizing)
 - SVG `foreignObject` (for inline text editing)
 - CSS custom properties (for theming)
 

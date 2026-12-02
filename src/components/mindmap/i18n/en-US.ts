@@ -1,4 +1,7 @@
 export default {
+  'canvas.label': 'Mind map',
+  'node.expand': 'Expand branch',
+  'node.collapse': 'Collapse branch',
   'toolbar.undo': 'Undo',
   'toolbar.redo': 'Redo',
   'toolbar.addChild': 'Add Child',
