@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loadMap, mount, node, item, canvas, model, center, startDrag, pointAt } from './fixture.js';
+import { loadMap, mount, node, item, canvas, canvasScale, model, center, startDrag, pointAt } from './fixture.js';
 
 test.beforeEach(async ({ page }) => { await loadMap(page); await mount(page); });
 
@@ -88,9 +88,14 @@ test('form buttons, body shortcuts, keyboard exit and blank selection', async ({
   const zoom = page.getByTitle('放大');
   await zoom.focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('.mm-zoom-level')).toHaveText('150%');
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(1.5);
+  await expect(page.locator('.canvas-toolbar')).not.toContainText('%');
+  await page.getByTitle('缩小').click();
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(1);
+  await page.getByTitle('缩小').click();
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(0.75);
   await page.getByTitle('重置视图').click();
-  await expect(page.locator('.mm-zoom-level')).toHaveText('100%');
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(1);
   await canvas(page).click({ position: { x: 10, y: 10 } });
   await page.keyboard.press('Delete');
   await page.keyboard.press('Tab');
@@ -180,7 +185,7 @@ test('browse collapse stays local; toolbar and full titles remain accessible in 
     map.props.style = { '--mm-bg': '#263344' };
   }, word);
   await page.getByTitle('Zoom In').click();
-  await expect(page.locator('.mm-zoom-level')).toHaveText('150%');
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(1.5);
   await expect(page.locator('.mindmap-wrapper')).toHaveCSS('background-color', 'rgb(38, 51, 68)');
   await expect(item(page, 'A')).toHaveAccessibleName(word);
   expect(await item(page, 'A').locator('.mm-node-text').evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);

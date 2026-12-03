@@ -79,7 +79,6 @@
           y2="11"
         /></svg>
       </button>
-      <span class="mm-zoom-level">{{ zoomLevel }}%</span>
       <button
         type="button"
         class="canvas-tb-btn"
@@ -1187,7 +1186,6 @@ onBeforeUnmount(() => {
 }
 .canvas-page-scroll { touch-action: pan-y; }
 .canvas-container:focus-visible { outline: 2px solid var(--mm-selected-border); outline-offset: -2px; }
-.mm-zoom-level { font-size: 11px; text-align: center; color: var(--mm-toolbar-text); background: var(--mm-toolbar-bg); }
 @media (pointer: coarse) {
   .canvas-tb-btn { width: 40px; height: 40px; }
 }

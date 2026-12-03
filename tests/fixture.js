@@ -36,6 +36,7 @@ export async function mount(page, root = sample(), props = {}) {
 }
 export const item = (page, id) => page.locator('[data-node-id="' + id + '"]');
 export const canvas = page => page.getByRole('tree');
+export const canvasScale = page => canvas(page).locator(':scope > svg').evaluate(svg => svg.getScreenCTM().a);
 export const model = page => page.evaluate(() => map.model.value);
 export async function center(locator) {
   const box = await locator.boundingBox();

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { preview } from 'vite';
 import { test, expect } from '@playwright/test';
-import { canvas, center, item, loadMap, mount, node } from './fixture.js';
+import { canvas, canvasScale, center, item, loadMap, mount, node } from './fixture.js';
 
 test('demo preview serves the application and creates its JSON panel on demand', async ({ page }) => {
   const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'));
@@ -34,18 +34,18 @@ test('pinch scales from 100% and the minimum; horizontal wheel and page scroll y
     });
   }
   await pinch();
-  await expect(page.locator('.mm-zoom-level')).toHaveText('200%');
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(2);
   const minus = page.getByTitle('缩小');
   while (await minus.isEnabled()) await minus.click();
   await pinch();
-  await expect(page.locator('.mm-zoom-level')).toHaveText('25%');
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(0.25);
   await page.evaluate(() => { map.props.pageScroll = true; });
   const defaults = await canvas(page).evaluate(el => [0, 40].map(deltaY => {
     const event = new WheelEvent('wheel', { deltaX: 20, deltaY, bubbles: true, cancelable: true });
     return el.dispatchEvent(event);
   }));
   expect(defaults).toEqual([true, true]);
-  await expect(page.locator('.mm-zoom-level')).toHaveText('25%');
+  await expect.poll(() => canvasScale(page)).toBeCloseTo(0.25);
   await expect(canvas(page)).toHaveCSS('touch-action', 'pan-y');
 });
 
