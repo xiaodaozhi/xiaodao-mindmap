@@ -1205,6 +1205,15 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.mm-collapse-btn:focus {
+  outline: none;
+}
+
+.mm-collapse-btn:focus-visible circle {
+  stroke: var(--mm-selected-border);
+  stroke-width: 2;
+}
+
 .mm-collapse-btn circle:hover {
   fill: var(--mm-toolbar-hover);
 }

@@ -38,6 +38,25 @@ test('normal echo retains history, unchanged edit retains redo, nested host edit
   await expect(page.getByTitle('撤销')).toBeDisabled();
 });
 
+test('collapse button keeps pointer focus clear and shows keyboard focus on its circle', async ({ page }) => {
+  const toggle = item(page, 'root').getByRole('button');
+  const circle = toggle.locator('circle');
+  await pointAt(page, await center(circle));
+  await page.mouse.down();
+  await expect(toggle).toHaveCSS('outline-style', 'none');
+  await expect(circle).toHaveCSS('stroke-width', '1px');
+  await page.mouse.up();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(canvas(page)).toBeFocused();
+
+  await page.keyboard.press('Tab');
+  await toggle.focus();
+  await expect(circle).toHaveCSS('stroke-width', '2px');
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(canvas(page)).toBeFocused();
+});
+
 test('visible selection, collapse, paste, add and undo', async ({ page }) => {
   await item(page, 'C').click();
   await page.keyboard.press('Control+x');
