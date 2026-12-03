@@ -1,6 +1,6 @@
 {
   "name": "xiaodao-mindmap",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "A feature-rich, interactive mind map component for Vue 3, written in TypeScript and bundled with Vite.",
   "type": "module",
   "homepage": "https://editor.xiaodaozhi.com",
